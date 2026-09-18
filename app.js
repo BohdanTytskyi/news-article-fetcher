@@ -5,56 +5,54 @@ let state = {
   hasBackend: false
 };
 
-// Check if optional backend API is available
-async function checkBackend() {
+// DOM Elements
+const searchForm = document.getElementById('searchForm');
+const searchQueriesInput = document.getElementById('searchQueries');
+const targetDateInput = document.getElementById('targetDate');
+const regionSelect = document.getElementById('regionSelect');
+const dateFormatSelect = document.getElementById('dateFormatSelect');
+const searchSubmitBtn = document.getElementById('searchSubmitBtn');
+const btnToday = document.getElementById('btnToday');
+const btnYesterday = document.getElementById('btnYesterday');
+
+const docContent = document.getElementById('docContent');
+const emptyState = document.getElementById('emptyState');
+const articleCountBadge = document.getElementById('articleCountBadge');
+const backendBadge = document.getElementById('backendBadge');
+
+const copyRichBtn = document.getElementById('copyRichBtn');
+const copyMdBtn = document.getElementById('copyMdBtn');
+const toggleRawBtn = document.getElementById('toggleRawBtn');
+const rawBox = document.getElementById('rawBox');
+const rawTextarea = document.getElementById('rawTextarea');
+
+const searchLoader = document.getElementById('searchLoader');
+const loaderText = document.getElementById('loaderText');
+const toast = document.getElementById('toast');
+
+// Initialize Date to Today by default
+function initDefaultDate() {
+  const now = new Date();
+  targetDateInput.value = now.toISOString().split('T')[0];
+}
+
+// Check if local/hosted Node backend is running (which decodes Google links to real URLs)
+async function detectBackend() {
   try {
     const res = await fetch('/api/search?q=test&max=1', { signal: AbortSignal.timeout(1500) });
     if (res.ok) {
       state.hasBackend = true;
-      console.log('Backend API available with URL decoder.');
+      backendBadge.textContent = 'Backend Active (Direct URL Decoder)';
+      backendBadge.classList.add('active');
+      return;
     }
-  } catch {
-    state.hasBackend = false;
-    console.log('Static mode active (GitHub Pages mode).');
-  }
-}
-checkBackend();
-
-// DOM Elements
-const searchForm = document.getElementById('searchForm');
-const searchQueriesInput = document.getElementById('searchQueries');
-const fromDateInput = document.getElementById('fromDate');
-const toDateInput = document.getElementById('toDate');
-const regionSelect = document.getElementById('regionSelect');
-const dateFormatSelect = document.getElementById('dateFormatSelect');
-const maxResultsSelect = document.getElementById('maxResults');
-const sortOrderSelect = document.getElementById('sortOrder');
-const searchSubmitBtn = document.getElementById('searchSubmitBtn');
-const resetBtn = document.getElementById('resetBtn');
-
-const outputPreview = document.getElementById('outputPreview');
-const resultsCount = document.getElementById('resultsCount');
-const tabCount = document.getElementById('tabCount');
-const charStats = document.getElementById('charStats');
-const articlesList = document.getElementById('articlesList');
-
-const copyRichBtn = document.getElementById('copyRichBtn');
-const copyMdBtn = document.getElementById('copyMdBtn');
-const downloadTxtBtn = document.getElementById('downloadTxtBtn');
-
-const progressContainer = document.getElementById('progressContainer');
-const progressBarFill = document.getElementById('progressBarFill');
-const progressText = document.getElementById('progressText');
-const toast = document.getElementById('toast');
-
-// Initialize default dates
-function initDates() {
-  const now = new Date();
-  toDateInput.value = now.toISOString().split('T')[0];
-  fromDateInput.value = '2025-01-01';
+  } catch {}
+  state.hasBackend = false;
+  backendBadge.textContent = 'Client Mode (Clean Links)';
+  backendBadge.classList.remove('active');
 }
 
-// Format Date according to user preference
+// Format Date according to style preference
 function formatDate(dateStr, format) {
   if (!dateStr) return 'Date unknown';
   const d = new Date(dateStr);
@@ -65,10 +63,6 @@ function formatDate(dateStr, format) {
   const monthNamesLong = [
     'January', 'February', 'March', 'April', 'May', 'June',
     'July', 'August', 'September', 'October', 'November', 'December'
-  ];
-  const monthNamesShort = [
-    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
   ];
 
   switch (format) {
@@ -84,35 +78,27 @@ function formatDate(dateStr, format) {
       const mm = String(d.getMonth() + 1).padStart(2, '0');
       return `${year}-${mm}-${dd}`;
     }
-    case 'short':
-      return `${day} ${monthNamesShort[d.getMonth()]} ${year}`;
     default:
       return `${day} ${monthNamesLong[d.getMonth()]} ${year}`;
   }
 }
 
-// Clean and extract Outlet and Title
-function extractOutletAndTitle(rawTitle, rawAuthor, rawLink) {
+// Clean title and extract outlet
+function cleanTitleAndOutlet(rawTitle, rawLink) {
   let title = rawTitle.trim();
-  let outlet = (rawAuthor || '').trim();
-
-  // Clean HTML entities if any
   title = title.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
 
-  // Google News format: "Headline text - Publisher Name"
-  const lastDashIndex = title.lastIndexOf(' - ');
-  if (lastDashIndex !== -1) {
-    if (!outlet) {
-      outlet = title.substring(lastDashIndex + 3).trim();
-    }
-    title = title.substring(0, lastDashIndex).trim();
+  let outlet = '';
+  const lastDash = title.lastIndexOf(' - ');
+  if (lastDash > -1) {
+    outlet = title.substring(lastDash + 3).trim();
+    title = title.substring(0, lastDash).trim();
   }
 
-  // Fallback domain name if outlet is empty
   if (!outlet && rawLink) {
     try {
-      const parsed = new URL(rawLink);
-      outlet = parsed.hostname.replace('www.', '');
+      const u = new URL(rawLink);
+      outlet = u.hostname.replace('www.', '');
     } catch {
       outlet = 'News Outlet';
     }
@@ -121,10 +107,23 @@ function extractOutletAndTitle(rawTitle, rawAuthor, rawLink) {
   return { title, outlet: outlet || 'News Outlet' };
 }
 
-// Generate Formatted Markdown Text
-function generateMarkdownOutput(articles, dateFormat) {
-  if (!articles.length) return '';
-  return articles
+// Extract direct URL if it's a Bing or Google link
+function extractDirectUrl(rawUrl) {
+  if (!rawUrl) return '';
+  // Check Bing redirect
+  const bingMatch = rawUrl.match(/url=([^&]+)/);
+  if (bingMatch) {
+    try {
+      return decodeURIComponent(bingMatch[1]);
+    } catch {}
+  }
+  return rawUrl;
+}
+
+// Generate Markdown Text
+function getMarkdownText() {
+  const dateFormat = dateFormatSelect.value;
+  return state.articles
     .map(a => {
       const dateStr = formatDate(a.pubDate, dateFormat);
       return `**${dateStr}**\n[${a.outlet}](${a.url}) – ${a.title}`;
@@ -132,10 +131,10 @@ function generateMarkdownOutput(articles, dateFormat) {
     .join('\n\n');
 }
 
-// Generate Rich HTML for Word / Google Docs (with active blue hyperlinks and bold dates)
-function generateRichHtmlOutput(articles, dateFormat) {
-  if (!articles.length) return '';
-  const itemsHtml = articles
+// Generate Rich HTML for Word / Google Docs (with active blue clickable links and bold dates)
+function getRichHtml() {
+  const dateFormat = dateFormatSelect.value;
+  const itemsHtml = state.articles
     .map(a => {
       const dateStr = formatDate(a.pubDate, dateFormat);
       return `
@@ -148,7 +147,7 @@ function generateRichHtmlOutput(articles, dateFormat) {
     .join('');
 
   return `
-    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 11pt; line-height: 1.5; color: #1f2328;">
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 11pt; line-height: 1.5; color: #0f172a;">
       ${itemsHtml}
     </div>
   `;
@@ -163,129 +162,128 @@ function escapeHtml(str) {
             .replace(/'/g, '&#039;');
 }
 
-// Update UI Views
-function updateOutputUI() {
-  const dateFormat = dateFormatSelect.value;
+// Update Document Preview UI
+function renderDocumentPreview() {
   const count = state.articles.length;
+  articleCountBadge.textContent = `${count} article${count === 1 ? '' : 's'}`;
 
-  resultsCount.textContent = `${count} article${count === 1 ? '' : 's'}`;
-  tabCount.textContent = count;
-
-  // Textarea preview
-  const mdText = generateMarkdownOutput(state.articles, dateFormat);
-  outputPreview.value = mdText;
-
-  const lineCount = mdText ? mdText.split('\n').length : 0;
-  charStats.textContent = `${lineCount} lines • ${mdText.length} characters`;
-
-  // Render Interactive Cards
-  renderCards();
-}
-
-// Render Interactive Cards
-function renderCards() {
-  if (!state.articles.length) {
-    articlesList.innerHTML = `
-      <div class="empty-state">
-        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-          <circle cx="11" cy="11" r="8"></circle>
-          <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-        </svg>
-        <p>No articles fetched yet. Click <strong>"Fetch & Format Articles"</strong> to start.</p>
-      </div>
-    `;
+  if (!count) {
+    emptyState.classList.remove('hidden');
+    docContent.innerHTML = '';
+    rawTextarea.value = '';
     return;
   }
 
+  emptyState.classList.add('hidden');
   const dateFormat = dateFormatSelect.value;
-  articlesList.innerHTML = state.articles
-    .map((article, index) => {
-      const dateStr = formatDate(article.pubDate, dateFormat);
+
+  docContent.innerHTML = state.articles
+    .map((item, index) => {
+      const dateFormatted = formatDate(item.pubDate, dateFormat);
       return `
-        <div class="article-card" data-index="${index}">
-          <div class="card-top">
-            <span class="date-badge">📅 ${escapeHtml(dateStr)}</span>
-            <div class="card-actions">
-              <a href="${escapeHtml(article.url)}" target="_blank" rel="noopener noreferrer" class="btn-ghost" title="Open in new tab">↗ Open</a>
-              <button type="button" class="card-btn-delete" onclick="removeArticle(${index})" title="Remove from list">✕ Remove</button>
-            </div>
-          </div>
-          <div class="article-row">
-            <a href="${escapeHtml(article.url)}" target="_blank" rel="noopener noreferrer" class="outlet-link">[${escapeHtml(article.outlet)}]</a>
-            <span class="article-title-text">– ${escapeHtml(article.title)}</span>
+        <div class="doc-item" data-index="${index}">
+          <div class="doc-date">${escapeHtml(dateFormatted)}</div>
+          <div class="doc-article-line">
+            <a href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer" class="doc-link">[${escapeHtml(item.outlet)}]</a>
+            <span class="doc-title">– ${escapeHtml(item.title)}</span>
+            <button type="button" class="doc-remove-btn" onclick="removeArticle(${index})" title="Remove this article">✕ Remove</button>
           </div>
         </div>
       `;
     })
     .join('');
+
+  rawTextarea.value = getMarkdownText();
 }
 
-// Remove single article (e.g. if irrelevant)
+// Remove item from preview
 window.removeArticle = function(index) {
   if (index >= 0 && index < state.articles.length) {
     state.articles.splice(index, 1);
-    updateOutputUI();
-    showToast('Article removed from output');
+    renderDocumentPreview();
+    showToast('Article removed');
   }
 };
 
-// Fetch news for a single query
-async function fetchArticlesForQuery(query, fromDate, toDate, regionCode, maxResults) {
-  // If backend is active, use backend endpoint (has URL decoder)
+// Fetch articles for a specific single date
+async function fetchArticlesForTopic(query, singleDate, regionCode) {
+  // If backend is active, use it (handles Google News decode)
   if (state.hasBackend) {
     const [gl, hl] = regionCode.split(':');
     const params = new URLSearchParams({
       q: query,
-      fromDate: fromDate || '',
-      toDate: toDate || '',
+      fromDate: singleDate,
+      toDate: singleDate,
       hl,
       gl,
-      ceid: `${gl}:${hl}`,
-      max: maxResults
+      ceid: `${gl}:${hl}`
     });
     try {
       const res = await fetch(`/api/search?${params}`);
       if (res.ok) {
         const data = await res.json();
-        if (data.items) return data.items;
+        if (data.items && data.items.length) {
+          return data.items;
+        }
       }
     } catch (e) {
-      console.warn('Backend search error, falling back to static mode:', e);
+      console.warn('Backend query error, falling back:', e);
     }
   }
 
-  // Static mode fallback (Runs on GitHub Pages directly in the browser)
-  let q = query.trim();
-  if (fromDate) q += ` after:${fromDate}`;
-  if (toDate) q += ` before:${toDate}`;
-
-  const [gl, hl] = regionCode.split(':');
-  const googleRssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=${hl}&gl=${gl}&ceid=${gl}:${hl}`;
-  const rss2jsonUrl = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(googleRssUrl)}`;
-
-  const response = await fetch(rss2jsonUrl);
-  if (!response.ok) {
-    throw new Error(`Service returned HTTP ${response.status}`);
+  // Client-side: Query Bing News RSS (which contains DIRECT real publisher URLs!)
+  try {
+    const bingUrl = `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss`;
+    const proxyUrl = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(bingUrl)}`;
+    const res = await fetch(proxyUrl);
+    if (res.ok) {
+      const data = await res.json();
+      if (data.status === 'ok' && Array.isArray(data.items) && data.items.length) {
+        return data.items.map(item => {
+          const directUrl = extractDirectUrl(item.link);
+          const { title, outlet } = cleanTitleAndOutlet(item.title, directUrl);
+          return {
+            title,
+            outlet,
+            url: directUrl,
+            pubDate: item.pubDate || singleDate
+          };
+        });
+      }
+    }
+  } catch (err) {
+    console.warn('Bing news search err:', err);
   }
 
-  const data = await response.json();
-  if (data.status !== 'ok' || !Array.isArray(data.items)) {
-    return [];
+  // Client-side fallback: Query Google News RSS via rss2json
+  try {
+    const googleQuery = `${query.trim()} after:${singleDate}`;
+    const [gl, hl] = regionCode.split(':');
+    const googleRssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(googleQuery)}&hl=${hl}&gl=${gl}&ceid=${gl}:${hl}`;
+    const proxyUrl = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(googleRssUrl)}`;
+    const res = await fetch(proxyUrl);
+    if (res.ok) {
+      const data = await res.json();
+      if (data.status === 'ok' && Array.isArray(data.items)) {
+        return data.items.map(item => {
+          const { title, outlet } = cleanTitleAndOutlet(item.title, item.link);
+          return {
+            title,
+            outlet,
+            url: item.link,
+            pubDate: item.pubDate || singleDate
+          };
+        });
+      }
+    }
+  } catch (err) {
+    console.warn('Google news search err:', err);
   }
 
-  return data.items.slice(0, maxResults).map(item => {
-    const { title, outlet } = extractOutletAndTitle(item.title, item.author, item.link);
-    return {
-      title,
-      outlet,
-      url: item.link,
-      pubDate: item.pubDate,
-      query: query
-    };
-  });
+  return [];
 }
 
-// Perform Search for all queries
+// Search form handler
 async function handleSearch(e) {
   if (e) e.preventDefault();
   if (state.isSearching) return;
@@ -296,23 +294,22 @@ async function handleSearch(e) {
     .filter(s => s.length > 0);
 
   if (!rawQueries.length) {
-    alert('Please enter at least one search word or topic.');
+    alert('Please enter at least one topic.');
     return;
   }
 
-  const fromDate = fromDateInput.value;
-  const toDate = toDateInput.value;
-  const region = regionSelect.value;
-  const maxResults = parseInt(maxResultsSelect.value, 10) || 20;
-  const sortOrder = sortOrderSelect.value;
+  const targetDate = targetDateInput.value;
+  if (!targetDate) {
+    alert('Please choose a date.');
+    return;
+  }
 
-  // UI state
+  const region = regionSelect.value;
+
   state.isSearching = true;
-  searchSubmitBtn.classList.add('loading');
-  searchSubmitBtn.querySelector('span').textContent = 'Searching articles...';
-  progressContainer.classList.remove('hidden');
-  progressBarFill.style.width = '10%';
-  progressText.textContent = `Searching for ${rawQueries.length} topic${rawQueries.length === 1 ? '' : 's'}...`;
+  searchSubmitBtn.disabled = true;
+  searchLoader.classList.remove('hidden');
+  loaderText.textContent = `Searching articles for ${targetDate}...`;
 
   const allArticles = [];
   const seenUrls = new Set();
@@ -321,221 +318,122 @@ async function handleSearch(e) {
   try {
     for (let i = 0; i < rawQueries.length; i++) {
       const q = rawQueries[i];
-      progressText.textContent = `Searching: "${q}" (${i + 1}/${rawQueries.length})...`;
-      progressBarFill.style.width = `${10 + Math.round(((i + 1) / rawQueries.length) * 80)}%`;
+      loaderText.textContent = `Searching "${q}" (${i + 1}/${rawQueries.length})...`;
+      const results = await fetchArticlesForTopic(q, targetDate, region);
 
-      try {
-        const results = await fetchArticlesForQuery(q, fromDate, toDate, region, maxResults);
-        for (const item of results) {
-          const normTitle = item.title.toLowerCase().replace(/[^a-z0-9]/g, '');
-          if (!seenUrls.has(item.url) && !seenTitles.has(normTitle)) {
-            seenUrls.add(item.url);
-            seenTitles.add(normTitle);
-            allArticles.push(item);
-          }
+      for (const item of results) {
+        const normTitle = item.title.toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (!seenUrls.has(item.url) && !seenTitles.has(normTitle)) {
+          seenUrls.add(item.url);
+          seenTitles.add(normTitle);
+          // Set date to the target date if pubDate matches or close
+          item.pubDate = item.pubDate || targetDate;
+          allArticles.push(item);
         }
-      } catch (err) {
-        console.warn(`Error searching "${q}":`, err);
       }
     }
 
-    // Sort by publication date
-    allArticles.sort((a, b) => {
-      const tA = new Date(a.pubDate).getTime() || 0;
-      const tB = new Date(b.pubDate).getTime() || 0;
-      return sortOrder === 'asc' ? tA - tB : tB - tA;
-    });
-
     state.articles = allArticles;
-    progressBarFill.style.width = '100%';
-    progressText.textContent = `Done! Found ${allArticles.length} articles.`;
-
-    updateOutputUI();
+    renderDocumentPreview();
     showToast(`Found ${allArticles.length} articles!`);
 
-    setTimeout(() => {
-      progressContainer.classList.add('hidden');
-    }, 1200);
-
-  } catch (error) {
-    alert(`Search error: ${error.message}`);
-    progressContainer.classList.add('hidden');
+  } catch (err) {
+    alert(`Error: ${err.message}`);
   } finally {
     state.isSearching = false;
-    searchSubmitBtn.classList.remove('loading');
-    searchSubmitBtn.querySelector('span').textContent = 'Fetch & Format Articles';
+    searchSubmitBtn.disabled = false;
+    searchLoader.classList.add('hidden');
   }
 }
 
-// Copy as Rich Text (For Word, Google Docs, Email with live hyperlinks)
-async function copyAsRichText() {
+// Copy for Word / Google Docs (Rich Text with live clickable hyperlinks)
+async function copyForDocs() {
   if (!state.articles.length) {
-    showToast('No articles to copy!');
+    showToast('No articles to copy');
     return;
   }
 
-  const dateFormat = dateFormatSelect.value;
-  const richHtml = generateRichHtmlOutput(state.articles, dateFormat);
-  const plainText = generateMarkdownOutput(state.articles, dateFormat);
+  const richHtml = getRichHtml();
+  const plainText = getMarkdownText();
 
   try {
     if (navigator.clipboard && window.ClipboardItem) {
-      const textBlob = new Blob([plainText], { type: 'text/plain' });
-      const htmlBlob = new Blob([richHtml], { type: 'text/html' });
-      const clipboardItem = new ClipboardItem({
-        'text/plain': textBlob,
-        'text/html': htmlBlob
+      const item = new ClipboardItem({
+        'text/html': new Blob([richHtml], { type: 'text/html' }),
+        'text/plain': new Blob([plainText], { type: 'text/plain' })
       });
-      await navigator.clipboard.write([clipboardItem]);
+      await navigator.clipboard.write([item]);
     } else {
       await navigator.clipboard.writeText(plainText);
     }
     showToast('Copied with active hyperlinks for Word/Docs! ✅');
-  } catch (err) {
+  } catch {
     try {
       await navigator.clipboard.writeText(plainText);
-      showToast('Copied as text to clipboard! ✅');
-    } catch {
-      outputPreview.select();
-      document.execCommand('copy');
       showToast('Copied text! ✅');
+    } catch {
+      rawTextarea.select();
+      document.execCommand('copy');
+      showToast('Copied! ✅');
     }
   }
 }
 
-// Copy as standard Markdown
+// Copy as Markdown
 async function copyAsMarkdown() {
   if (!state.articles.length) {
-    showToast('No articles to copy!');
+    showToast('No articles to copy');
     return;
   }
-  const dateFormat = dateFormatSelect.value;
-  const mdText = generateMarkdownOutput(state.articles, dateFormat);
-
+  const text = getMarkdownText();
   try {
-    await navigator.clipboard.writeText(mdText);
-    showToast('Markdown copied to clipboard! ✅');
+    await navigator.clipboard.writeText(text);
+    showToast('Markdown copied! ✅');
   } catch {
-    outputPreview.select();
+    rawTextarea.select();
     document.execCommand('copy');
     showToast('Markdown copied! ✅');
   }
 }
 
-// Download as .txt file
-function downloadTxt() {
-  if (!state.articles.length) {
-    showToast('No articles to save!');
-    return;
-  }
-  const dateFormat = dateFormatSelect.value;
-  const content = generateMarkdownOutput(state.articles, dateFormat);
-  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `articles_${new Date().toISOString().slice(0,10)}.txt`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-  showToast('File downloaded! 💾');
-}
-
-// Show Toast Notification
-function showToast(message) {
-  toast.textContent = message;
+// Show Toast
+function showToast(msg) {
+  toast.textContent = msg;
   toast.classList.remove('hidden');
-  clearTimeout(window._toastTimeout);
-  window._toastTimeout = setTimeout(() => {
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => {
     toast.classList.add('hidden');
-  }, 2500);
+  }, 2200);
 }
 
-// Setup Event Listeners
-function setupEventListeners() {
+// Event Listeners
+function setupEvents() {
   searchForm.addEventListener('submit', handleSearch);
-  copyRichBtn.addEventListener('click', copyAsRichText);
+  copyRichBtn.addEventListener('click', copyForDocs);
   copyMdBtn.addEventListener('click', copyAsMarkdown);
-  downloadTxtBtn.addEventListener('click', downloadTxt);
+  dateFormatSelect.addEventListener('change', renderDocumentPreview);
 
-  dateFormatSelect.addEventListener('change', updateOutputUI);
-  sortOrderSelect.addEventListener('change', () => {
-    const sortOrder = sortOrderSelect.value;
-    state.articles.sort((a, b) => {
-      const tA = new Date(a.pubDate).getTime() || 0;
-      const tB = new Date(b.pubDate).getTime() || 0;
-      return sortOrder === 'asc' ? tA - tB : tB - tA;
-    });
-    updateOutputUI();
+  // Quick Date Buttons
+  btnToday.addEventListener('click', () => {
+    const now = new Date();
+    targetDateInput.value = now.toISOString().split('T')[0];
   });
 
-  // Example query chips
-  document.querySelectorAll('.chip').forEach(chip => {
-    chip.addEventListener('click', () => {
-      const q = chip.dataset.query;
-      const current = searchQueriesInput.value.trim();
-      if (!current.includes(q)) {
-        searchQueriesInput.value = current ? `${current}\n${q}` : q;
-      }
-    });
+  btnYesterday.addEventListener('click', () => {
+    const d = new Date();
+    d.setDate(d.getDate() - 1);
+    targetDateInput.value = d.toISOString().split('T')[0];
   });
 
-  // Date Preset buttons
-  document.querySelectorAll('.preset-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.preset-btn').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-
-      const preset = btn.dataset.preset;
-      const now = new Date();
-      toDateInput.value = now.toISOString().split('T')[0];
-
-      if (preset === 'all') {
-        fromDateInput.value = '';
-        toDateInput.value = '';
-      } else if (preset === '7d') {
-        const d = new Date();
-        d.setDate(d.getDate() - 7);
-        fromDateInput.value = d.toISOString().split('T')[0];
-      } else if (preset === '30d') {
-        const d = new Date();
-        d.setDate(d.getDate() - 30);
-        fromDateInput.value = d.toISOString().split('T')[0];
-      } else if (preset === 'y2025') {
-        fromDateInput.value = '2025-01-01';
-        toDateInput.value = '2025-12-31';
-      } else if (preset === '2025-2026') {
-        fromDateInput.value = '2025-01-01';
-        toDateInput.value = now.toISOString().split('T')[0];
-      }
-    });
-  });
-
-  // Tab switcher (Formatted Text vs Interactive Cards)
-  document.querySelectorAll('.tab-btn').forEach(tab => {
-    tab.addEventListener('click', () => {
-      document.querySelectorAll('.tab-btn').forEach(t => t.classList.remove('active'));
-      document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
-
-      tab.classList.add('active');
-      const target = tab.dataset.tab === 'text' ? 'textView' : 'cardsView';
-      document.getElementById(target).classList.add('active');
-    });
-  });
-
-  // Reset button
-  resetBtn.addEventListener('click', () => {
-    searchQueriesInput.value = `AI eh Naw\nAPRS and Data Centres\nScotland and data centres and moratorium`;
-    initDates();
-    regionSelect.value = 'GB:en';
-    dateFormatSelect.value = 'long';
-    maxResultsSelect.value = '20';
-    sortOrderSelect.value = 'desc';
-    showToast('Reset to default Scottish news parameters');
+  // Toggle raw text view
+  toggleRawBtn.addEventListener('click', () => {
+    rawBox.classList.toggle('hidden');
+    const isHidden = rawBox.classList.contains('hidden');
+    toggleRawBtn.querySelector('span').textContent = isHidden ? 'View Raw' : 'Hide Raw';
   });
 }
 
 // Boot
-initDates();
-setupEventListeners();
+initDefaultDate();
+setupEvents();
+detectBackend();
