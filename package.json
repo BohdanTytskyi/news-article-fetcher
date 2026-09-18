@@ -1,15 +1,15 @@
-﻿{
+{
   "name": "news-article-fetcher",
   "version": "1.0.0",
   "description": "News article fetcher by date and topic with 1-click rich text and markdown copy",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js",
-    "dev": "node --watch server.js"
+    "build": "echo 'Ready'",
+    "start": "node server.js"
   },
   "dependencies": {
-    "express": "^4.21.2",
     "cors": "^2.8.5",
+    "express": "^4.21.2",
     "google-news-url-decoder": "^1.0.4"
   }
 }
