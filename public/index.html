@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Article Link Collector</title>
+  <meta name="description" content="Minimalist news search by date and topic with 1-click formatted copy for Word, Docs, and Markdown.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="wrapper">
+    <!-- Clean Header -->
+    <header class="header">
+      <div class="brand">
+        <span class="brand-icon">📰</span>
+        <h1>Article Link Collector</h1>
+      </div>
+      <div class="header-right">
+        <button type="button" id="themeToggleBtn" class="btn-theme" title="Toggle Light/Dark Theme">
+          <span id="themeIcon">☀️</span>
+          <span id="themeLabel">Light</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Container: Sidebar + Preview -->
+    <div class="content-grid">
+      <!-- Left: Simple Clean Inputs -->
+      <aside class="sidebar">
+        <form id="searchForm">
+          <!-- Topics Input -->
+          <div class="field">
+            <label for="searchQueries">Search Topics <span class="subtext">(one per line)</span></label>
+            <textarea id="searchQueries" rows="4" placeholder="Enter keywords..." required>AI eh Naw
+APRS and Data Centres
+Scotland and data centres and moratorium</textarea>
+          </div>
+
+          <!-- Date Input & Mode -->
+          <div class="field">
+            <div class="label-row">
+              <label for="targetDate">Date</label>
+              <div class="date-quick">
+                <button type="button" id="btnToday" class="link-btn">Today</button>
+                <button type="button" id="btnYesterday" class="link-btn">Yesterday</button>
+              </div>
+            </div>
+            <input type="date" id="targetDate" required>
+            
+            <!-- Date Filter Mode -->
+            <div class="date-filter-options">
+              <label class="radio-label">
+                <input type="radio" name="dateFilterMode" value="exact">
+                <span>Only this date</span>
+              </label>
+              <label class="radio-label">
+                <input type="radio" name="dateFilterMode" value="recent" checked>
+                <span>Recent up to this date</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Grouping & Format Options -->
+          <div class="field">
+            <label for="groupModeSelect">Output Layout</label>
+            <select id="groupModeSelect">
+              <option value="grouped" selected>Date ➔ List of articles (Grouped)</option>
+              <option value="individual">Date above each article (Individual)</option>
+            </select>
+          </div>
+
+          <!-- Source & Region -->
+          <div class="field-row">
+            <div class="field">
+              <label for="regionSelect">Region</label>
+              <select id="regionSelect">
+                <option value="GB:en" selected>UK (United Kingdom)</option>
+                <option value="US:en">US (United States)</option>
+                <option value="UA:uk">Ukraine (Україна)</option>
+                <option value="WORLD:en">Global</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="dateFormatSelect">Date Style</label>
+              <select id="dateFormatSelect">
+                <option value="long" selected>18 September 2026</option>
+                <option value="dmy">18.09.2026</option>
+                <option value="iso">2026-09-18</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Submit Button -->
+          <button type="submit" id="searchSubmitBtn" class="btn-primary">
+            <span class="btn-text">Search Articles</span>
+          </button>
+        </form>
+
+        <div class="sidebar-tip">
+          <p>💡 <strong>Preview layout:</strong><br>
+          <strong>Date (bold)</strong><br>
+          <a href="#" class="tip-link">[Newspaper Name]</a> – Article title</p>
+        </div>
+      </aside>
+
+      <!-- Right: Document Preview & One-Click Copy -->
+      <main class="main-preview">
+        <div class="preview-toolbar">
+          <div class="preview-title">
+            <h2>Document Preview</h2>
+            <span id="articleCountBadge" class="count-badge">0 articles</span>
+          </div>
+
+          <div class="toolbar-actions">
+            <button type="button" id="copyRichBtn" class="btn-action btn-copy-docs" title="Copies formatted text with live clickable hyperlinks for Word or Google Docs">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect>
+                <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path>
+              </svg>
+              <span>Copy for Word / Docs</span>
+            </button>
+
+            <button type="button" id="copyMdBtn" class="btn-action btn-copy-md" title="Copies Markdown text">
+              <span>Copy Markdown</span>
+            </button>
+
+            <button type="button" id="toggleRawBtn" class="btn-action btn-ghost" title="Toggle raw text view">
+              <span>View Raw</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Progress Spinner -->
+        <div id="searchLoader" class="loader-row hidden">
+          <span class="spinner"></span>
+          <span id="loaderText">Fetching and organizing articles...</span>
+        </div>
+
+        <!-- Document Sheet (High contrast, clearly visible border) -->
+        <div id="docPaper" class="doc-paper">
+          <div id="emptyState" class="doc-empty">
+            <p>No articles found yet. Click <strong>"Search Articles"</strong> to fetch results.</p>
+          </div>
+          <div id="docContent" class="doc-content"></div>
+        </div>
+
+        <!-- Raw Text Box -->
+        <div id="rawBox" class="raw-box hidden">
+          <textarea id="rawTextarea" readonly placeholder="Raw output will appear here..."></textarea>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Toast message -->
+  <div id="toast" class="toast hidden">Copied to clipboard!</div>
+
+  <script src="app.js"></script>
+</body>
+</html>
