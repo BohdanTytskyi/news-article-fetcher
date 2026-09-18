@@ -157,7 +157,7 @@ function groupArticlesByDate(articles) {
   return groups;
 }
 
-// Generate Markdown Text
+// Generate Markdown Text (Guaranteed **Bold Date** and [Outlet](URL) – Title)
 function getMarkdownText() {
   const dateFormat = dateFormatSelect.value;
   const isGrouped = groupModeSelect.value === 'grouped';
@@ -186,7 +186,8 @@ function getMarkdownText() {
   }
 }
 
-// Generate Rich HTML for Word / Google Docs
+// Generate Semantic Rich HTML for Word / Google Docs
+// Using <b> and <p> so that pasted text preserves bolding and links everywhere
 function getRichHtml() {
   const dateFormat = dateFormatSelect.value;
   const isGrouped = groupModeSelect.value === 'grouped';
@@ -201,15 +202,15 @@ function getRichHtml() {
       const formattedDate = formatDate(iso, dateFormat);
       const itemsList = groups[iso]
         .map(a => `
-          <div style="margin-bottom: 6pt;">
+          <p style="margin: 0 0 6pt 0; padding: 0;">
             <a href="${escapeHtml(a.url)}" style="color: #0969da; text-decoration: underline;">${escapeHtml(a.outlet)}</a> – ${escapeHtml(a.title)}
-          </div>
+          </p>
         `)
         .join('');
 
       htmlBody += `
         <div style="margin-bottom: 16pt;">
-          <div style="font-weight: bold; font-size: 11.5pt; margin-bottom: 4pt; color: #0f172a;">${escapeHtml(formattedDate)}</div>
+          <p style="margin: 0 0 4pt 0; padding: 0;"><b>${escapeHtml(formattedDate)}</b></p>
           <div style="padding-left: 2pt;">${itemsList}</div>
         </div>
       `;
@@ -220,8 +221,8 @@ function getRichHtml() {
         const dateStr = formatDate(a.pubDate, dateFormat);
         return `
           <div style="margin-bottom: 14pt;">
-            <div style="font-weight: bold; margin-bottom: 2pt;">${escapeHtml(dateStr)}</div>
-            <div><a href="${escapeHtml(a.url)}" style="color: #0969da; text-decoration: underline;">${escapeHtml(a.outlet)}</a> – ${escapeHtml(a.title)}</div>
+            <p style="margin: 0 0 3pt 0; padding: 0;"><b>${escapeHtml(dateStr)}</b></p>
+            <p style="margin: 0; padding: 0;"><a href="${escapeHtml(a.url)}" style="color: #0969da; text-decoration: underline;">${escapeHtml(a.outlet)}</a> – ${escapeHtml(a.title)}</p>
           </div>
         `;
       })
@@ -244,7 +245,7 @@ function escapeHtml(str) {
             .replace(/'/g, '&#039;');
 }
 
-// Copy a single date block (Rich HTML + Markdown)
+// Copy a single date block (Guaranteed Bold Date + Active Links)
 window.copyGroupBlock = async function(iso) {
   const groups = groupArticlesByDate(state.articles);
   const items = groups[iso] || [];
@@ -253,23 +254,23 @@ window.copyGroupBlock = async function(iso) {
   const dateFormat = dateFormatSelect.value;
   const formattedDate = formatDate(iso, dateFormat);
 
-  // Markdown
+  // Clean Markdown with bold date
   let mdText = `**${formattedDate}**\n`;
   for (const a of items) {
     mdText += `[${a.outlet}](${a.url}) – ${a.title}\n`;
   }
   mdText = mdText.trim();
 
-  // Rich HTML for Word/Docs
+  // Semantic HTML with <b> and <a>
   const itemsHtml = items.map(a => `
-    <div style="margin-bottom: 6pt;">
+    <p style="margin: 0 0 6pt 0; padding: 0;">
       <a href="${escapeHtml(a.url)}" style="color: #0969da; text-decoration: underline;">${escapeHtml(a.outlet)}</a> – ${escapeHtml(a.title)}
-    </div>
+    </p>
   `).join('');
 
   const richHtml = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 11pt; line-height: 1.5; color: #0f172a;">
-      <div style="font-weight: bold; font-size: 11.5pt; margin-bottom: 4pt;">${escapeHtml(formattedDate)}</div>
+      <p style="margin: 0 0 4pt 0; padding: 0;"><b>${escapeHtml(formattedDate)}</b></p>
       <div style="padding-left: 2pt;">${itemsHtml}</div>
     </div>
   `;
