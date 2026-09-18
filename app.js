@@ -36,7 +36,7 @@ const themeLabel = document.getElementById('themeLabel');
 
 // Theme Management
 function initTheme() {
-  const savedTheme = localStorage.getItem('article_collector_theme') || 'dark';
+  const savedTheme = localStorage.getItem('article_collector_theme') || 'light';
   applyTheme(savedTheme);
 }
 
