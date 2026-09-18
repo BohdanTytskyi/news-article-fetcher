@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -12,13 +12,17 @@
 </head>
 <body>
   <div class="wrapper">
-    <!-- Clean Minimalist Header -->
+    <!-- Clean Header with Theme Toggle -->
     <header class="header">
       <div class="brand">
         <span class="brand-icon">📰</span>
         <h1>Article Link Collector</h1>
       </div>
-      <div class="header-status">
+      <div class="header-right">
+        <button type="button" id="themeToggleBtn" class="btn-theme" title="Toggle Light/Dark Theme">
+          <span id="themeIcon">☀️</span>
+          <span id="themeLabel">Light</span>
+        </button>
         <span id="backendBadge" class="badge">Checking mode...</span>
       </div>
     </header>
@@ -48,7 +52,7 @@ Scotland and data centres and moratorium</textarea>
             <input type="date" id="targetDate" required>
           </div>
 
-          <!-- Source & Region (Compact) -->
+          <!-- Source & Region -->
           <div class="field-row">
             <div class="field">
               <label for="regionSelect">Region</label>
@@ -78,7 +82,7 @@ Scotland and data centres and moratorium</textarea>
         <div class="sidebar-tip">
           <p>💡 <strong>Format generated:</strong><br>
           <strong>Date (bold)</strong><br>
-          <a href="#" style="color:#0969da; text-decoration:underline;">[Newspaper Name]</a> – Article title</p>
+          <a href="#" class="tip-link">[Newspaper Name]</a> – Article title</p>
         </div>
       </aside>
 
@@ -92,7 +96,7 @@ Scotland and data centres and moratorium</textarea>
 
           <div class="toolbar-actions">
             <button type="button" id="copyRichBtn" class="btn-action btn-copy-docs" title="Copies formatted text with live clickable hyperlinks for Word or Google Docs">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
                 <rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect>
                 <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path>
               </svg>
@@ -115,7 +119,7 @@ Scotland and data centres and moratorium</textarea>
           <span id="loaderText">Fetching and decoding article links...</span>
         </div>
 
-        <!-- Document Sheet (Looks like a real document page) -->
+        <!-- Document Sheet (High contrast, clearly visible border) -->
         <div id="docPaper" class="doc-paper">
           <div id="emptyState" class="doc-empty">
             <p>No articles found yet. Click <strong>"Search Articles"</strong> to fetch results for the selected date.</p>
@@ -123,7 +127,7 @@ Scotland and data centres and moratorium</textarea>
           <div id="docContent" class="doc-content"></div>
         </div>
 
-        <!-- Raw Text Box (Hidden by default, can be toggled) -->
+        <!-- Raw Text Box -->
         <div id="rawBox" class="raw-box hidden">
           <textarea id="rawTextarea" readonly placeholder="Raw output will appear here..."></textarea>
         </div>

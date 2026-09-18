@@ -30,6 +30,28 @@ const searchLoader = document.getElementById('searchLoader');
 const loaderText = document.getElementById('loaderText');
 const toast = document.getElementById('toast');
 
+const themeToggleBtn = document.getElementById('themeToggleBtn');
+const themeIcon = document.getElementById('themeIcon');
+const themeLabel = document.getElementById('themeLabel');
+
+// Theme Management (Eye-comfort Dark & High-contrast Soft Light)
+function initTheme() {
+  const savedTheme = localStorage.getItem('article_collector_theme') || 'dark';
+  applyTheme(savedTheme);
+}
+
+function applyTheme(theme) {
+  document.documentElement.setAttribute('data-theme', theme);
+  localStorage.setItem('article_collector_theme', theme);
+  if (theme === 'dark') {
+    themeIcon.textContent = '☀️';
+    themeLabel.textContent = 'Light';
+  } else {
+    themeIcon.textContent = '🌙';
+    themeLabel.textContent = 'Dark';
+  }
+}
+
 // Initialize Date to Today by default
 function initDefaultDate() {
   const now = new Date();
@@ -42,7 +64,7 @@ async function detectBackend() {
     const res = await fetch('/api/search?q=test&max=1', { signal: AbortSignal.timeout(1500) });
     if (res.ok) {
       state.hasBackend = true;
-      backendBadge.textContent = 'Backend Active (Direct URL Decoder)';
+      backendBadge.textContent = 'Direct URL Decoder Active';
       backendBadge.classList.add('active');
       return;
     }
@@ -110,7 +132,6 @@ function cleanTitleAndOutlet(rawTitle, rawLink) {
 // Extract direct URL if it's a Bing or Google link
 function extractDirectUrl(rawUrl) {
   if (!rawUrl) return '';
-  // Check Bing redirect
   const bingMatch = rawUrl.match(/url=([^&]+)/);
   if (bingMatch) {
     try {
@@ -186,7 +207,7 @@ function renderDocumentPreview() {
           <div class="doc-article-line">
             <a href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer" class="doc-link">[${escapeHtml(item.outlet)}]</a>
             <span class="doc-title">– ${escapeHtml(item.title)}</span>
-            <button type="button" class="doc-remove-btn" onclick="removeArticle(${index})" title="Remove this article">✕ Remove</button>
+            <button type="button" class="doc-remove-btn" onclick="removeArticle(${index})" title="Remove this article">✕</button>
           </div>
         </div>
       `;
@@ -207,7 +228,7 @@ window.removeArticle = function(index) {
 
 // Fetch articles for a specific single date
 async function fetchArticlesForTopic(query, singleDate, regionCode) {
-  // If backend is active, use it (handles Google News decode)
+  // If backend is active, use it (handles Google News decode into direct publisher links)
   if (state.hasBackend) {
     const [gl, hl] = regionCode.split(':');
     const params = new URLSearchParams({
@@ -231,7 +252,7 @@ async function fetchArticlesForTopic(query, singleDate, regionCode) {
     }
   }
 
-  // Client-side: Query Bing News RSS (which contains DIRECT real publisher URLs!)
+  // Client-side: Query Bing News RSS (contains DIRECT real publisher URLs!)
   try {
     const bingUrl = `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss`;
     const proxyUrl = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(bingUrl)}`;
@@ -326,7 +347,6 @@ async function handleSearch(e) {
         if (!seenUrls.has(item.url) && !seenTitles.has(normTitle)) {
           seenUrls.add(item.url);
           seenTitles.add(normTitle);
-          // Set date to the target date if pubDate matches or close
           item.pubDate = item.pubDate || targetDate;
           allArticles.push(item);
         }
@@ -413,6 +433,12 @@ function setupEvents() {
   copyMdBtn.addEventListener('click', copyAsMarkdown);
   dateFormatSelect.addEventListener('change', renderDocumentPreview);
 
+  // Theme Toggle Button
+  themeToggleBtn.addEventListener('click', () => {
+    const current = document.documentElement.getAttribute('data-theme') || 'dark';
+    applyTheme(current === 'dark' ? 'light' : 'dark');
+  });
+
   // Quick Date Buttons
   btnToday.addEventListener('click', () => {
     const now = new Date();
@@ -434,6 +460,7 @@ function setupEvents() {
 }
 
 // Boot
+initTheme();
 initDefaultDate();
 setupEvents();
 detectBackend();
