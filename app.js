@@ -9,6 +9,7 @@ let state = {
 const searchForm = document.getElementById('searchForm');
 const searchQueriesInput = document.getElementById('searchQueries');
 const targetDateInput = document.getElementById('targetDate');
+const groupModeSelect = document.getElementById('groupModeSelect');
 const regionSelect = document.getElementById('regionSelect');
 const dateFormatSelect = document.getElementById('dateFormatSelect');
 const searchSubmitBtn = document.getElementById('searchSubmitBtn');
@@ -18,7 +19,6 @@ const btnYesterday = document.getElementById('btnYesterday');
 const docContent = document.getElementById('docContent');
 const emptyState = document.getElementById('emptyState');
 const articleCountBadge = document.getElementById('articleCountBadge');
-const backendBadge = document.getElementById('backendBadge');
 
 const copyRichBtn = document.getElementById('copyRichBtn');
 const copyMdBtn = document.getElementById('copyMdBtn');
@@ -34,7 +34,7 @@ const themeToggleBtn = document.getElementById('themeToggleBtn');
 const themeIcon = document.getElementById('themeIcon');
 const themeLabel = document.getElementById('themeLabel');
 
-// Theme Management (Eye-comfort Dark & High-contrast Soft Light)
+// Theme Management
 function initTheme() {
   const savedTheme = localStorage.getItem('article_collector_theme') || 'dark';
   applyTheme(savedTheme);
@@ -58,20 +58,25 @@ function initDefaultDate() {
   targetDateInput.value = now.toISOString().split('T')[0];
 }
 
-// Check if local/hosted Node backend is running (which decodes Google links to real URLs)
+// Check if local/hosted Node backend is running
 async function detectBackend() {
   try {
     const res = await fetch('/api/search?q=test&max=1', { signal: AbortSignal.timeout(1500) });
     if (res.ok) {
       state.hasBackend = true;
-      backendBadge.textContent = 'Direct URL Decoder Active';
-      backendBadge.classList.add('active');
+      console.log('Backend active with direct URL decoder.');
       return;
     }
   } catch {}
   state.hasBackend = false;
-  backendBadge.textContent = 'Client Mode (Clean Links)';
-  backendBadge.classList.remove('active');
+}
+
+// Extract YYYY-MM-DD from date string
+function getIsoDate(dateStr) {
+  if (!dateStr) return '';
+  const d = new Date(dateStr);
+  if (isNaN(d.getTime())) return '';
+  return d.toISOString().split('T')[0];
 }
 
 // Format Date according to style preference
@@ -129,7 +134,7 @@ function cleanTitleAndOutlet(rawTitle, rawLink) {
   return { title, outlet: outlet || 'News Outlet' };
 }
 
-// Extract direct URL if it's a Bing or Google link
+// Extract direct URL if it's a Bing or Google redirect link
 function extractDirectUrl(rawUrl) {
   if (!rawUrl) return '';
   const bingMatch = rawUrl.match(/url=([^&]+)/);
@@ -141,35 +146,91 @@ function extractDirectUrl(rawUrl) {
   return rawUrl;
 }
 
+// Group articles by ISO date
+function groupArticlesByDate(articles) {
+  const groups = {};
+  for (const a of articles) {
+    const iso = getIsoDate(a.pubDate) || 'unknown';
+    if (!groups[iso]) groups[iso] = [];
+    groups[iso].push(a);
+  }
+  return groups;
+}
+
 // Generate Markdown Text
 function getMarkdownText() {
   const dateFormat = dateFormatSelect.value;
-  return state.articles
-    .map(a => {
-      const dateStr = formatDate(a.pubDate, dateFormat);
-      return `**${dateStr}**\n[${a.outlet}](${a.url}) – ${a.title}`;
-    })
-    .join('\n\n');
+  const isGrouped = groupModeSelect.value === 'grouped';
+
+  if (!state.articles.length) return '';
+
+  if (isGrouped) {
+    const groups = groupArticlesByDate(state.articles);
+    let output = '';
+    for (const iso of Object.keys(groups)) {
+      const formattedDate = formatDate(iso, dateFormat);
+      output += `**${formattedDate}**\n`;
+      for (const a of groups[iso]) {
+        output += `[${a.outlet}](${a.url}) – ${a.title}\n`;
+      }
+      output += '\n';
+    }
+    return output.trim();
+  } else {
+    return state.articles
+      .map(a => {
+        const dateStr = formatDate(a.pubDate, dateFormat);
+        return `**${dateStr}**\n[${a.outlet}](${a.url}) – ${a.title}`;
+      })
+      .join('\n\n');
+  }
 }
 
 // Generate Rich HTML for Word / Google Docs (with active blue clickable links and bold dates)
 function getRichHtml() {
   const dateFormat = dateFormatSelect.value;
-  const itemsHtml = state.articles
-    .map(a => {
-      const dateStr = formatDate(a.pubDate, dateFormat);
-      return `
-        <div style="margin-bottom: 14pt;">
-          <div style="font-weight: bold; margin-bottom: 2pt;">${escapeHtml(dateStr)}</div>
-          <div><a href="${escapeHtml(a.url)}" style="color: #0969da; text-decoration: underline;">${escapeHtml(a.outlet)}</a> – ${escapeHtml(a.title)}</div>
+  const isGrouped = groupModeSelect.value === 'grouped';
+
+  if (!state.articles.length) return '';
+
+  let htmlBody = '';
+
+  if (isGrouped) {
+    const groups = groupArticlesByDate(state.articles);
+    for (const iso of Object.keys(groups)) {
+      const formattedDate = formatDate(iso, dateFormat);
+      const itemsList = groups[iso]
+        .map(a => `
+          <div style="margin-bottom: 6pt;">
+            <a href="${escapeHtml(a.url)}" style="color: #0969da; text-decoration: underline;">${escapeHtml(a.outlet)}</a> – ${escapeHtml(a.title)}
+          </div>
+        `)
+        .join('');
+
+      htmlBody += `
+        <div style="margin-bottom: 16pt;">
+          <div style="font-weight: bold; font-size: 11.5pt; margin-bottom: 4pt; color: #0f172a;">${escapeHtml(formattedDate)}</div>
+          <div style="padding-left: 2pt;">${itemsList}</div>
         </div>
       `;
-    })
-    .join('');
+    }
+  } else {
+    htmlBody = state.articles
+      .map(a => {
+        const dateStr = formatDate(a.pubDate, dateFormat);
+        return `
+          <div style="margin-bottom: 14pt;">
+            <div style="font-weight: bold; margin-bottom: 2pt;">${escapeHtml(dateStr)}</div>
+            <div><a href="${escapeHtml(a.url)}" style="color: #0969da; text-decoration: underline;">${escapeHtml(a.outlet)}</a> – ${escapeHtml(a.title)}</div>
+          </div>
+        `;
+      })
+      .join('');
+  }
 
   return `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 11pt; line-height: 1.5; color: #0f172a;">
-      ${itemsHtml}
+      ${htmlBody}
     </div>
   `;
 }
@@ -197,22 +258,53 @@ function renderDocumentPreview() {
 
   emptyState.classList.add('hidden');
   const dateFormat = dateFormatSelect.value;
+  const isGrouped = groupModeSelect.value === 'grouped';
 
-  docContent.innerHTML = state.articles
-    .map((item, index) => {
-      const dateFormatted = formatDate(item.pubDate, dateFormat);
-      return `
-        <div class="doc-item" data-index="${index}">
-          <div class="doc-date">${escapeHtml(dateFormatted)}</div>
-          <div class="doc-article-line">
-            <a href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer" class="doc-link">[${escapeHtml(item.outlet)}]</a>
-            <span class="doc-title">– ${escapeHtml(item.title)}</span>
-            <button type="button" class="doc-remove-btn" onclick="removeArticle(${index})" title="Remove this article">✕</button>
-          </div>
+  if (isGrouped) {
+    const groups = groupArticlesByDate(state.articles);
+    let html = '';
+    let globalIndex = 0;
+
+    for (const iso of Object.keys(groups)) {
+      const dateFormatted = formatDate(iso, dateFormat);
+      const itemsHtml = groups[iso]
+        .map(item => {
+          const currentIndex = state.articles.indexOf(item);
+          return `
+            <div class="doc-article-line">
+              <a href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer" class="doc-link">[${escapeHtml(item.outlet)}]</a>
+              <span class="doc-title">– ${escapeHtml(item.title)}</span>
+              <button type="button" class="doc-remove-btn" onclick="removeArticle(${currentIndex})" title="Remove this article">✕</button>
+            </div>
+          `;
+        })
+        .join('');
+
+      html += `
+        <div class="doc-group">
+          <div class="doc-group-title">${escapeHtml(dateFormatted)}</div>
+          <div class="doc-group-items">${itemsHtml}</div>
         </div>
       `;
-    })
-    .join('');
+    }
+    docContent.innerHTML = html;
+  } else {
+    docContent.innerHTML = state.articles
+      .map((item, index) => {
+        const dateFormatted = formatDate(item.pubDate, dateFormat);
+        return `
+          <div class="doc-item" data-index="${index}">
+            <div class="doc-date">${escapeHtml(dateFormatted)}</div>
+            <div class="doc-article-line">
+              <a href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer" class="doc-link">[${escapeHtml(item.outlet)}]</a>
+              <span class="doc-title">– ${escapeHtml(item.title)}</span>
+              <button type="button" class="doc-remove-btn" onclick="removeArticle(${index})" title="Remove this article">✕</button>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
 
   rawTextarea.value = getMarkdownText();
 }
@@ -226,15 +318,15 @@ window.removeArticle = function(index) {
   }
 };
 
-// Fetch articles for a specific single date
-async function fetchArticlesForTopic(query, singleDate, regionCode) {
+// Fetch articles for a specific query
+async function fetchArticlesForTopic(query, targetDate, regionCode) {
   // If backend is active, use it (handles Google News decode into direct publisher links)
   if (state.hasBackend) {
     const [gl, hl] = regionCode.split(':');
     const params = new URLSearchParams({
       q: query,
-      fromDate: singleDate,
-      toDate: singleDate,
+      fromDate: targetDate,
+      toDate: targetDate,
       hl,
       gl,
       ceid: `${gl}:${hl}`
@@ -252,7 +344,7 @@ async function fetchArticlesForTopic(query, singleDate, regionCode) {
     }
   }
 
-  // Client-side: Query Bing News RSS (contains DIRECT real publisher URLs!)
+  // Client-side: Query Bing News RSS (contains direct real publisher URLs)
   try {
     const bingUrl = `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss`;
     const proxyUrl = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(bingUrl)}`;
@@ -267,7 +359,7 @@ async function fetchArticlesForTopic(query, singleDate, regionCode) {
             title,
             outlet,
             url: directUrl,
-            pubDate: item.pubDate || singleDate
+            pubDate: item.pubDate || targetDate
           };
         });
       }
@@ -278,7 +370,7 @@ async function fetchArticlesForTopic(query, singleDate, regionCode) {
 
   // Client-side fallback: Query Google News RSS via rss2json
   try {
-    const googleQuery = `${query.trim()} after:${singleDate}`;
+    const googleQuery = query.trim();
     const [gl, hl] = regionCode.split(':');
     const googleRssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(googleQuery)}&hl=${hl}&gl=${gl}&ceid=${gl}:${hl}`;
     const proxyUrl = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(googleRssUrl)}`;
@@ -292,7 +384,7 @@ async function fetchArticlesForTopic(query, singleDate, regionCode) {
             title,
             outlet,
             url: item.link,
-            pubDate: item.pubDate || singleDate
+            pubDate: item.pubDate || targetDate
           };
         });
       }
@@ -325,6 +417,10 @@ async function handleSearch(e) {
     return;
   }
 
+  // Date filter mode: 'exact' vs 'recent'
+  const filterModeInput = document.querySelector('input[name="dateFilterMode"]:checked');
+  const isExactDate = filterModeInput && filterModeInput.value === 'exact';
+
   const region = regionSelect.value;
 
   state.isSearching = true;
@@ -332,7 +428,7 @@ async function handleSearch(e) {
   searchLoader.classList.remove('hidden');
   loaderText.textContent = `Searching articles for ${targetDate}...`;
 
-  const allArticles = [];
+  let allArticles = [];
   const seenUrls = new Set();
   const seenTitles = new Set();
 
@@ -347,10 +443,39 @@ async function handleSearch(e) {
         if (!seenUrls.has(item.url) && !seenTitles.has(normTitle)) {
           seenUrls.add(item.url);
           seenTitles.add(normTitle);
-          item.pubDate = item.pubDate || targetDate;
           allArticles.push(item);
         }
       }
+    }
+
+    // STRICT CHRONOLOGICAL SORTING: Newest publication date first!
+    allArticles.sort((a, b) => {
+      const timeA = new Date(a.pubDate).getTime() || 0;
+      const timeB = new Date(b.pubDate).getTime() || 0;
+      return timeB - timeA;
+    });
+
+    // If 'exact' date mode selected, filter strictly for target date
+    if (isExactDate) {
+      allArticles = allArticles.filter(item => {
+        const iso = getIsoDate(item.pubDate);
+        return iso === targetDate;
+      });
+
+      if (!allArticles.length) {
+        emptyState.innerHTML = `
+          <p>No articles found published specifically on <strong>${targetDate}</strong>.<br>
+          <span style="color: var(--blue-link); cursor: pointer; text-decoration: underline;" onclick="document.querySelector('input[value=recent]').checked=true; handleSearch();">
+            Switch to "Recent up to this date"
+          </span> to view recent publications.</p>
+        `;
+      }
+    } else {
+      // Filter out future dates if any, keep everything up to target date
+      allArticles = allArticles.filter(item => {
+        const iso = getIsoDate(item.pubDate);
+        return !iso || iso <= targetDate;
+      });
     }
 
     state.articles = allArticles;
@@ -366,7 +491,7 @@ async function handleSearch(e) {
   }
 }
 
-// Copy for Word / Google Docs (Rich Text with live clickable hyperlinks)
+// Copy for Word / Google Docs
 async function copyForDocs() {
   if (!state.articles.length) {
     showToast('No articles to copy');
@@ -431,6 +556,8 @@ function setupEvents() {
   searchForm.addEventListener('submit', handleSearch);
   copyRichBtn.addEventListener('click', copyForDocs);
   copyMdBtn.addEventListener('click', copyAsMarkdown);
+
+  groupModeSelect.addEventListener('change', renderDocumentPreview);
   dateFormatSelect.addEventListener('change', renderDocumentPreview);
 
   // Theme Toggle Button

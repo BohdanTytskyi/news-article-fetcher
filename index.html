@@ -12,7 +12,7 @@
 </head>
 <body>
   <div class="wrapper">
-    <!-- Clean Header with Theme Toggle -->
+    <!-- Clean Header -->
     <header class="header">
       <div class="brand">
         <span class="brand-icon">📰</span>
@@ -23,7 +23,6 @@
           <span id="themeIcon">☀️</span>
           <span id="themeLabel">Light</span>
         </button>
-        <span id="backendBadge" class="badge">Checking mode...</span>
       </div>
     </header>
 
@@ -40,7 +39,7 @@ APRS and Data Centres
 Scotland and data centres and moratorium</textarea>
           </div>
 
-          <!-- Single Date Input -->
+          <!-- Date Input & Mode -->
           <div class="field">
             <div class="label-row">
               <label for="targetDate">Date</label>
@@ -50,6 +49,27 @@ Scotland and data centres and moratorium</textarea>
               </div>
             </div>
             <input type="date" id="targetDate" required>
+            
+            <!-- Date Filter Mode -->
+            <div class="date-filter-options">
+              <label class="radio-label">
+                <input type="radio" name="dateFilterMode" value="exact">
+                <span>Only this date</span>
+              </label>
+              <label class="radio-label">
+                <input type="radio" name="dateFilterMode" value="recent" checked>
+                <span>Recent up to this date</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Grouping & Format Options -->
+          <div class="field">
+            <label for="groupModeSelect">Output Layout</label>
+            <select id="groupModeSelect">
+              <option value="grouped" selected>Date ➔ List of articles (Grouped)</option>
+              <option value="individual">Date above each article (Individual)</option>
+            </select>
           </div>
 
           <!-- Source & Region -->
@@ -80,7 +100,7 @@ Scotland and data centres and moratorium</textarea>
         </form>
 
         <div class="sidebar-tip">
-          <p>💡 <strong>Format generated:</strong><br>
+          <p>💡 <strong>Preview layout:</strong><br>
           <strong>Date (bold)</strong><br>
           <a href="#" class="tip-link">[Newspaper Name]</a> – Article title</p>
         </div>
@@ -116,13 +136,13 @@ Scotland and data centres and moratorium</textarea>
         <!-- Progress Spinner -->
         <div id="searchLoader" class="loader-row hidden">
           <span class="spinner"></span>
-          <span id="loaderText">Fetching and decoding article links...</span>
+          <span id="loaderText">Fetching and organizing articles...</span>
         </div>
 
         <!-- Document Sheet (High contrast, clearly visible border) -->
         <div id="docPaper" class="doc-paper">
           <div id="emptyState" class="doc-empty">
-            <p>No articles found yet. Click <strong>"Search Articles"</strong> to fetch results for the selected date.</p>
+            <p>No articles found yet. Click <strong>"Search Articles"</strong> to fetch results.</p>
           </div>
           <div id="docContent" class="doc-content"></div>
         </div>

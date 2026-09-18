@@ -31,7 +31,7 @@
   --shadow-paper: 0 4px 14px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--border);
 }
 
-/* Eye-Friendly Comfort Light Theme (Soft neutral gray, zero glare, high edge definition) */
+/* Eye-Friendly Comfort Light Theme */
 [data-theme="light"] {
   --bg: #e9ecef;
   --card-bg: #ffffff;
@@ -138,22 +138,6 @@ body {
   border-color: var(--border-strong);
 }
 
-.badge {
-  font-size: 0.76rem;
-  font-weight: 600;
-  padding: 5px 12px;
-  border-radius: 9999px;
-  background: var(--input-bg);
-  color: var(--text-muted);
-  border: 1.5px solid var(--border);
-}
-
-.badge.active {
-  background: rgba(16, 185, 129, 0.15);
-  color: #34d399;
-  border-color: #10b981;
-}
-
 /* Grid Layout */
 .content-grid {
   display: grid;
@@ -168,7 +152,7 @@ body {
   }
 }
 
-/* Sidebar with Clearly Defined Edges */
+/* Sidebar */
 .sidebar {
   background: var(--card-bg);
   border: 1.5px solid var(--border);
@@ -232,6 +216,29 @@ label {
 
 .link-btn:hover {
   color: var(--blue-link-hover);
+}
+
+.date-filter-options {
+  display: flex;
+  gap: 14px;
+  margin-top: 4px;
+}
+
+.radio-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.radio-label input[type="radio"] {
+  width: auto;
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--blue-link);
 }
 
 textarea,
@@ -421,7 +428,7 @@ select:focus {
   to { transform: rotate(360deg); }
 }
 
-/* Document Paper Sheet (Clearly demarcated high contrast border) */
+/* Document Paper Sheet */
 .doc-paper {
   background: var(--paper-bg);
   border: 1.5px solid var(--border-strong);
@@ -442,10 +449,37 @@ select:focus {
   color: var(--text-light);
   font-size: 0.92rem;
   text-align: center;
+  line-height: 1.6;
 }
 
+/* Grouped View */
+.doc-group {
+  margin-bottom: 24px;
+}
+
+.doc-group:last-child {
+  margin-bottom: 0;
+}
+
+.doc-group-title {
+  font-weight: 700;
+  font-size: 1.05rem;
+  color: var(--text-main);
+  margin-bottom: 10px;
+  padding-bottom: 4px;
+  border-bottom: 1.5px solid var(--border);
+}
+
+.doc-group-items {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-left: 4px;
+}
+
+/* Individual View */
 .doc-item {
-  margin-bottom: 22px;
+  margin-bottom: 20px;
 }
 
 .doc-item:last-child {
@@ -463,6 +497,10 @@ select:focus {
   font-size: 0.95rem;
   line-height: 1.6;
   color: var(--text-main);
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .doc-link {
@@ -486,7 +524,7 @@ select:focus {
   border: 1px solid var(--border);
   color: var(--text-light);
   font-size: 0.76rem;
-  margin-left: 10px;
+  margin-left: 6px;
   padding: 1px 6px;
   border-radius: 4px;
   cursor: pointer;
