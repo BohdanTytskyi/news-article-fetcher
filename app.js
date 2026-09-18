@@ -186,7 +186,7 @@ function getMarkdownText() {
   }
 }
 
-// Generate Rich HTML for Word / Google Docs (with active blue clickable links and bold dates)
+// Generate Rich HTML for Word / Google Docs
 function getRichHtml() {
   const dateFormat = dateFormatSelect.value;
   const isGrouped = groupModeSelect.value === 'grouped';
@@ -244,6 +244,57 @@ function escapeHtml(str) {
             .replace(/'/g, '&#039;');
 }
 
+// Copy a single date block (Rich HTML + Markdown)
+window.copyGroupBlock = async function(iso) {
+  const groups = groupArticlesByDate(state.articles);
+  const items = groups[iso] || [];
+  if (!items.length) return;
+
+  const dateFormat = dateFormatSelect.value;
+  const formattedDate = formatDate(iso, dateFormat);
+
+  // Markdown
+  let mdText = `**${formattedDate}**\n`;
+  for (const a of items) {
+    mdText += `[${a.outlet}](${a.url}) – ${a.title}\n`;
+  }
+  mdText = mdText.trim();
+
+  // Rich HTML for Word/Docs
+  const itemsHtml = items.map(a => `
+    <div style="margin-bottom: 6pt;">
+      <a href="${escapeHtml(a.url)}" style="color: #0969da; text-decoration: underline;">${escapeHtml(a.outlet)}</a> – ${escapeHtml(a.title)}
+    </div>
+  `).join('');
+
+  const richHtml = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 11pt; line-height: 1.5; color: #0f172a;">
+      <div style="font-weight: bold; font-size: 11.5pt; margin-bottom: 4pt;">${escapeHtml(formattedDate)}</div>
+      <div style="padding-left: 2pt;">${itemsHtml}</div>
+    </div>
+  `;
+
+  try {
+    if (navigator.clipboard && window.ClipboardItem) {
+      const item = new ClipboardItem({
+        'text/html': new Blob([richHtml], { type: 'text/html' }),
+        'text/plain': new Blob([mdText], { type: 'text/plain' })
+      });
+      await navigator.clipboard.write([item]);
+    } else {
+      await navigator.clipboard.writeText(mdText);
+    }
+    showToast(`Copied ${formattedDate} block! ✅`);
+  } catch {
+    try {
+      await navigator.clipboard.writeText(mdText);
+      showToast(`Copied ${formattedDate}! ✅`);
+    } catch {
+      showToast('Copy failed');
+    }
+  }
+};
+
 // Update Document Preview UI
 function renderDocumentPreview() {
   const count = state.articles.length;
@@ -263,7 +314,6 @@ function renderDocumentPreview() {
   if (isGrouped) {
     const groups = groupArticlesByDate(state.articles);
     let html = '';
-    let globalIndex = 0;
 
     for (const iso of Object.keys(groups)) {
       const dateFormatted = formatDate(iso, dateFormat);
@@ -272,9 +322,11 @@ function renderDocumentPreview() {
           const currentIndex = state.articles.indexOf(item);
           return `
             <div class="doc-article-line">
-              <a href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer" class="doc-link">[${escapeHtml(item.outlet)}]</a>
-              <span class="doc-title">– ${escapeHtml(item.title)}</span>
-              <button type="button" class="doc-remove-btn" onclick="removeArticle(${currentIndex})" title="Remove this article">✕</button>
+              <div class="doc-article-content">
+                <a href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer" class="doc-link">[${escapeHtml(item.outlet)}]</a>
+                <span class="doc-title">– ${escapeHtml(item.title)}</span>
+              </div>
+              <button type="button" class="doc-remove-btn" onclick="removeArticle(${currentIndex})" title="Remove this article" tabindex="-1">✕</button>
             </div>
           `;
         })
@@ -282,7 +334,12 @@ function renderDocumentPreview() {
 
       html += `
         <div class="doc-group">
-          <div class="doc-group-title">${escapeHtml(dateFormatted)}</div>
+          <div class="doc-group-header">
+            <div class="doc-group-title">${escapeHtml(dateFormatted)}</div>
+            <button type="button" class="btn-copy-group" onclick="copyGroupBlock('${iso}')" title="Copy only this date block">
+              📋 Copy Date
+            </button>
+          </div>
           <div class="doc-group-items">${itemsHtml}</div>
         </div>
       `;
@@ -296,9 +353,11 @@ function renderDocumentPreview() {
           <div class="doc-item" data-index="${index}">
             <div class="doc-date">${escapeHtml(dateFormatted)}</div>
             <div class="doc-article-line">
-              <a href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer" class="doc-link">[${escapeHtml(item.outlet)}]</a>
-              <span class="doc-title">– ${escapeHtml(item.title)}</span>
-              <button type="button" class="doc-remove-btn" onclick="removeArticle(${index})" title="Remove this article">✕</button>
+              <div class="doc-article-content">
+                <a href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer" class="doc-link">[${escapeHtml(item.outlet)}]</a>
+                <span class="doc-title">– ${escapeHtml(item.title)}</span>
+              </div>
+              <button type="button" class="doc-remove-btn" onclick="removeArticle(${index})" title="Remove this article" tabindex="-1">✕</button>
             </div>
           </div>
         `;
@@ -320,7 +379,6 @@ window.removeArticle = function(index) {
 
 // Fetch articles for a specific query
 async function fetchArticlesForTopic(query, targetDate, regionCode) {
-  // If backend is active, use it (handles Google News decode into direct publisher links)
   if (state.hasBackend) {
     const [gl, hl] = regionCode.split(':');
     const params = new URLSearchParams({

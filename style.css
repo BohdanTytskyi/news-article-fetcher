@@ -461,23 +461,51 @@ select:focus {
   margin-bottom: 0;
 }
 
+.doc-group-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+  padding-bottom: 6px;
+  border-bottom: 1.5px solid var(--border);
+}
+
 .doc-group-title {
   font-weight: 700;
   font-size: 1.05rem;
   color: var(--text-main);
-  margin-bottom: 10px;
-  padding-bottom: 4px;
-  border-bottom: 1.5px solid var(--border);
+}
+
+.btn-copy-group {
+  user-select: none;
+  -webkit-user-select: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--input-bg);
+  border: 1.5px solid var(--border);
+  color: var(--text-main);
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-copy-group:hover {
+  border-color: var(--blue-link);
+  color: var(--blue-link);
+  background: rgba(56, 189, 248, 0.12);
 }
 
 .doc-group-items {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding-left: 4px;
+  gap: 8px;
 }
 
-/* Individual View */
+/* Individual Item View */
 .doc-item {
   margin-bottom: 20px;
 }
@@ -493,14 +521,20 @@ select:focus {
   margin-bottom: 4px;
 }
 
+/* Article Line (Row with clean separation so remove button never wraps awkwardly) */
 .doc-article-line {
   font-size: 0.95rem;
   line-height: 1.6;
   color: var(--text-main);
   display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 4px;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 0;
+}
+
+.doc-article-content {
+  flex: 1;
 }
 
 .doc-link {
@@ -519,23 +553,30 @@ select:focus {
   color: var(--text-main);
 }
 
+/* Remove button: non-selectable, non-breaking, clean hover */
 .doc-remove-btn {
+  user-select: none;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  -ms-user-select: none;
+  white-space: nowrap;
+  flex-shrink: 0;
   background: transparent;
   border: 1px solid var(--border);
   color: var(--text-light);
-  font-size: 0.76rem;
-  margin-left: 6px;
+  font-size: 0.74rem;
   padding: 1px 6px;
   border-radius: 4px;
   cursor: pointer;
-  opacity: 0.7;
+  opacity: 0.6;
   transition: all 0.15s ease;
+  margin-top: 3px;
 }
 
 .doc-remove-btn:hover {
   color: #ef4444;
   border-color: #ef4444;
-  background: rgba(239, 68, 68, 0.1);
+  background: rgba(239, 68, 68, 0.12);
   opacity: 1;
 }
 
