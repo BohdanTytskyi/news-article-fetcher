@@ -17,19 +17,34 @@ module.exports = async (req, res) => {
   }
 
   try {
-    const { q, fromDate, toDate, max = 100 } = req.query;
+    const { q, fromDate, toDate, max = 150 } = req.query;
     if (!q) return res.status(400).json({ error: 'Query is required' });
 
-    let fullQuery = q.trim();
-    if (fromDate) fullQuery += ' after:' + fromDate;
-    if (toDate) fullQuery += ' before:' + toDate;
+    const queryVariations = new Set();
+    queryVariations.add(q.trim());
 
-    const limit = Math.min(parseInt(max, 10) || 100, 150);
+    const cleanQ = q.replace(/\b(and|the|or)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+    if (cleanQ && cleanQ.toLowerCase() !== q.trim().toLowerCase()) {
+      queryVariations.add(cleanQ);
+    }
 
-    const endpoints = [
-      'https://news.google.com/rss/search?q=' + encodeURIComponent(fullQuery),
-      'https://news.google.com/rss/search?q=' + encodeURIComponent(fullQuery) + '&hl=en-GB&gl=GB&ceid=GB:en'
-    ];
+    if (cleanQ.toLowerCase().includes('centres')) {
+      queryVariations.add(cleanQ.replace(/centres/gi, 'centers'));
+    } else if (cleanQ.toLowerCase().includes('centers')) {
+      queryVariations.add(cleanQ.replace(/centers/gi, 'centres'));
+    }
+
+    const limit = Math.min(parseInt(max, 10) || 150, 200);
+
+    const endpoints = [];
+    for (const qVar of queryVariations) {
+      let fullQuery = qVar;
+      if (fromDate) fullQuery += ' after:' + fromDate;
+      if (toDate) fullQuery += ' before:' + toDate;
+
+      endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(fullQuery));
+      endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(fullQuery) + '&hl=en-GB&gl=GB&ceid=GB:en');
+    }
 
     const responses = await Promise.allSettled(
       endpoints.map(u => fetch(u, {
