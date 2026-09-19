@@ -6,7 +6,7 @@ async function decodeFast(url) {
   if (!url || !url.includes('news.google.com')) return url;
   return Promise.race([
     decoder.decode(url).then(r => (r && r.status && r.decoded_url) ? r.decoded_url : url).catch(() => url),
-    new Promise(resolve => setTimeout(() => resolve(url), 600))
+    new Promise(resolve => setTimeout(() => resolve(url), 500))
   ]);
 }
 
@@ -30,7 +30,7 @@ function getNextDay(dateStr) {
   return dateStr;
 }
 
-// Day-by-day query generation preserving today and past days identically across all ranges
+// Day-by-day query generation preserving today and past days identically across 7d and 30d
 function generateDateChunks(fromDate, toDate) {
   const now = new Date();
   const todayIso = formatDateToIso(now);
@@ -99,28 +99,18 @@ function generateDateChunks(fromDate, toDate) {
 }
 
 function expandQuery(q) {
-  const variations = new Set();
   const raw = q.trim();
   if (!raw) return [];
 
   const clean = raw.replace(/\b(and|or)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  const variations = new Set();
   variations.add(clean || raw);
 
-  // If query is about Scotland AND data centres AND moratorium:
-  // Include "Scotland data centres" so Scottish articles that use "pause/halt/guidance" instead of literal word "moratorium" are caught
-  // BUT NEVER drop "Scotland" so global news is not pulled in!
-  if (clean.toLowerCase().includes('scotland') && clean.toLowerCase().includes('data cent')) {
-    variations.add('Scotland data centres');
-  }
-
-  // Spelling variants (centres <-> centers)
-  const current = Array.from(variations);
-  for (const item of current) {
-    if (item.toLowerCase().includes('centres')) {
-      variations.add(item.replace(/centres/gi, 'centers'));
-    } else if (item.toLowerCase().includes('centers')) {
-      variations.add(item.replace(/centers/gi, 'centres'));
-    }
+  // Preserve all terms, only add spelling variants (centres <-> centers)
+  if (clean.toLowerCase().includes('centres')) {
+    variations.add(clean.replace(/centres/gi, 'centers'));
+  } else if (clean.toLowerCase().includes('centers')) {
+    variations.add(clean.replace(/centers/gi, 'centres'));
   }
 
   return Array.from(variations);
@@ -167,7 +157,6 @@ async function handleSearch(req, res) {
         if (ch.after) fq += ' after:' + ch.after;
         if (ch.before) fq += ' before:' + ch.before;
 
-        endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(fq));
         endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(fq) + '&hl=en-GB&gl=GB&ceid=GB:en');
       }
     }
@@ -262,7 +251,7 @@ async function handleSearch(req, res) {
     });
 
     const startTime = Date.now();
-    const MAX_DECODE_MS = 4000;
+    const MAX_DECODE_MS = 2500;
     const chunkSize = 40;
     const finalItems = [];
 
