@@ -9,6 +9,22 @@ async function decodeWithTimeout(url, ms = 2000) {
   ]);
 }
 
+function getNextDay(dateStr) {
+  if (!dateStr) return '';
+  try {
+    const parts = dateStr.split('-');
+    if (parts.length === 3) {
+      const d = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+      d.setDate(d.getDate() + 1);
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return y + '-' + m + '-' + day;
+    }
+  } catch {}
+  return dateStr;
+}
+
 module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
@@ -37,10 +53,12 @@ module.exports = async (req, res) => {
     const limit = Math.min(parseInt(max, 10) || 150, 200);
 
     const endpoints = [];
+    const googleBeforeDate = toDate ? getNextDay(toDate) : '';
+
     for (const qVar of queryVariations) {
       let fullQuery = qVar;
       if (fromDate) fullQuery += ' after:' + fromDate;
-      if (toDate) fullQuery += ' before:' + toDate;
+      if (googleBeforeDate) fullQuery += ' before:' + googleBeforeDate;
 
       endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(fullQuery));
       endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(fullQuery) + '&hl=en-GB&gl=GB&ceid=GB:en');

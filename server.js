@@ -21,12 +21,29 @@ async function decodeWithTimeout(url, ms = 2000) {
   ]);
 }
 
+// Google News 'before:YYYY-MM-DD' operator is strictly exclusive (00:00:00).
+// To make the end date inclusive of all articles published on that day, add 1 day.
+function getNextDay(dateStr) {
+  if (!dateStr) return '';
+  try {
+    const parts = dateStr.split('-');
+    if (parts.length === 3) {
+      const d = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+      d.setDate(d.getDate() + 1);
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return y + '-' + m + '-' + day;
+    }
+  } catch {}
+  return dateStr;
+}
+
 app.get('/api/search', async (req, res) => {
   try {
     const { q, fromDate, toDate, max = 150 } = req.query;
     if (!q) return res.status(400).json({ error: 'Query is required' });
 
-    // Generate query variations: raw query + clean query (without stop-words) + spelling variations
     const queryVariations = new Set();
     queryVariations.add(q.trim());
 
@@ -43,12 +60,13 @@ app.get('/api/search', async (req, res) => {
 
     const limit = Math.min(parseInt(max, 10) || 150, 200);
 
-    // Build endpoints for all variations across global and UK editions
     const endpoints = [];
+    const googleBeforeDate = toDate ? getNextDay(toDate) : '';
+
     for (const qVar of queryVariations) {
       let fullQuery = qVar;
       if (fromDate) fullQuery += ' after:' + fromDate;
-      if (toDate) fullQuery += ' before:' + toDate;
+      if (googleBeforeDate) fullQuery += ' before:' + googleBeforeDate;
 
       endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(fullQuery));
       endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(fullQuery) + '&hl=en-GB&gl=GB&ceid=GB:en');
@@ -101,7 +119,6 @@ app.get('/api/search', async (req, res) => {
       if (rawItems.length >= limit) break;
     }
 
-    // Decode Google News redirect URLs in parallel batches of 10
     const chunkSize = 10;
     const finalItems = [];
     for (let i = 0; i < rawItems.length; i += chunkSize) {
