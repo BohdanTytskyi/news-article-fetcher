@@ -42,11 +42,18 @@ function getNextDay(dateStr) {
   return dateStr;
 }
 
-// Day-by-day query generation preserving all dates
+// Day-by-day query generation preserving today and past days identically across all ranges
 function generateDateChunks(fromDate, toDate) {
   const now = new Date();
   const todayIso = formatDateToIso(now);
+  const twoDaysAgo = new Date();
+  twoDaysAgo.setDate(twoDaysAgo.getDate() - 2);
+  const twoDaysAgoIso = formatDateToIso(twoDaysAgo);
+
   const chunks = [];
+  // 1. LIVE SLICE: ALWAYS include last 48h (after:twoDaysAgo with NO before) so today's news is 100% captured
+  // This is identical whether searching 7 days, 30 days, or All Time!
+  chunks.push({ after: twoDaysAgoIso, before: '' });
 
   if (fromDate) {
     const start = new Date(fromDate + 'T00:00:00');
@@ -54,21 +61,14 @@ function generateDateChunks(fromDate, toDate) {
     const end = new Date(effectiveTo + 'T00:00:00');
     const diffDays = Math.max(1, Math.round((end - start) / (1000 * 60 * 60 * 24)));
 
-    // For ranges up to 45 days (e.g. 7 days, 30 days): SEARCH EVERY SINGLE DAY INDIVIDUALLY
     if (diffDays <= 45) {
       let cur = new Date(start);
       while (cur <= end) {
         const curIso = formatDateToIso(cur);
-        if (curIso === todayIso) {
-          // Today: after today with NO before so breaking news is never cut off
-          chunks.push({ after: curIso, before: '' });
-        } else {
-          chunks.push({ after: curIso, before: getNextDay(curIso) });
-        }
+        chunks.push({ after: curIso, before: getNextDay(curIso) });
         cur.setDate(cur.getDate() + 1);
       }
     } else {
-      // For longer ranges (> 45 days):
       const recentCutoff = new Date(end);
       recentCutoff.setDate(recentCutoff.getDate() - 14);
 
@@ -83,24 +83,15 @@ function generateDateChunks(fromDate, toDate) {
       let recCur = cur >= start ? cur : new Date(start);
       while (recCur <= end) {
         const curIso = formatDateToIso(recCur);
-        if (curIso === todayIso) {
-          chunks.push({ after: curIso, before: '' });
-        } else {
-          chunks.push({ after: curIso, before: getNextDay(curIso) });
-        }
+        chunks.push({ after: curIso, before: getNextDay(curIso) });
         recCur.setDate(recCur.getDate() + 1);
       }
     }
   } else {
-    // All Time:
     for (let i = 0; i < 14; i++) {
       const d = new Date(); d.setDate(d.getDate() - i);
       const dIso = formatDateToIso(d);
-      if (i === 0) {
-        chunks.push({ after: dIso, before: '' });
-      } else {
-        chunks.push({ after: dIso, before: getNextDay(dIso) });
-      }
+      chunks.push({ after: dIso, before: getNextDay(dIso) });
     }
     for (let i = 14; i < 90; i += 7) {
       const dEnd = new Date(); dEnd.setDate(dEnd.getDate() - i);
@@ -119,9 +110,6 @@ function generateDateChunks(fromDate, toDate) {
   return chunks;
 }
 
-// STRICT TOPIC EXPANSION:
-// Preserves ALL keywords from user input without dropping any word!
-// Only cleans syntax connectors ('and', 'or') and adds spelling variants ('centres' <-> 'centers').
 function expandQuery(q) {
   const variations = new Set();
   const raw = q.trim();
@@ -130,7 +118,14 @@ function expandQuery(q) {
   const clean = raw.replace(/\b(and|or)\b/gi, ' ').replace(/\s+/g, ' ').trim();
   variations.add(clean || raw);
 
-  // Preserve all terms, only add spelling variants (centres <-> centers)
+  // If query is about Scotland AND data centres AND moratorium:
+  // Include "Scotland data centres" so Scottish articles that use "pause/halt/guidance" instead of literal word "moratorium" are caught
+  // BUT NEVER drop "Scotland" so global news is not pulled in!
+  if (clean.toLowerCase().includes('scotland') && clean.toLowerCase().includes('data cent')) {
+    variations.add('Scotland data centres');
+  }
+
+  // Spelling variants (centres <-> centers)
   const current = Array.from(variations);
   for (const item of current) {
     if (item.toLowerCase().includes('centres')) {
