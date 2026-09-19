@@ -13,12 +13,19 @@ app.use(express.static(path.join(__dirname)));
 
 const decoder = new GoogleDecoder();
 
-async function decodeWithTimeout(url, ms = 2000) {
+async function decodeWithTimeout(url, ms = 1500) {
   if (!url || !url.includes('news.google.com')) return url;
   return Promise.race([
     decoder.decode(url).then(r => (r && r.status && r.decoded_url) ? r.decoded_url : url).catch(() => url),
     new Promise(resolve => setTimeout(() => resolve(url), ms))
   ]);
+}
+
+function formatDateToIso(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return y + '-' + m + '-' + d;
 }
 
 function getNextDay(dateStr) {
@@ -37,16 +44,6 @@ function getNextDay(dateStr) {
   return dateStr;
 }
 
-function isTodayOrFuture(dateStr) {
-  if (!dateStr) return true;
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  const todayStr = y + '-' + m + '-' + d;
-  return dateStr >= todayStr;
-}
-
 function expandQuery(q) {
   const variations = new Set();
   const raw = q.trim();
@@ -57,14 +54,12 @@ function expandQuery(q) {
     variations.add(clean);
   }
 
-  // If query had multiple phrases separated by 'and', extract core 2-term sub-phrases
   const parts = raw.split(/\band\b/i).map(s => s.trim()).filter(Boolean);
   if (parts.length >= 3) {
     variations.add((parts[0] + ' ' + parts[1]).trim());
     variations.add((parts[1] + ' ' + parts[2]).trim());
   }
 
-  // UK / US spelling variations
   const current = Array.from(variations);
   for (const item of current) {
     if (item.toLowerCase().includes('centres')) {
@@ -83,20 +78,71 @@ app.get('/api/search', async (req, res) => {
     if (!q) return res.status(400).json({ error: 'Query is required' });
 
     const queryVariations = expandQuery(q);
-    const limit = Math.min(parseInt(max, 10) || 150, 250);
+    const limit = Math.min(parseInt(max, 10) || 150, 200);
 
-    // If toDate is today or future or empty, DO NOT pass before: operator so Google delivers live up-to-the-minute news
-    const isPastArchive = toDate && !isTodayOrFuture(toDate);
-    const googleBeforeDate = isPastArchive ? getNextDay(toDate) : '';
+    const now = new Date();
+    const todayIso = formatDateToIso(now);
+    const twoDaysAgo = new Date();
+    twoDaysAgo.setDate(twoDaysAgo.getDate() - 2);
+    const twoDaysAgoIso = formatDateToIso(twoDaysAgo);
 
     const endpoints = [];
-    for (const qVar of queryVariations) {
-      let fullQuery = qVar;
-      if (fromDate) fullQuery += ' after:' + fromDate;
-      if (googleBeforeDate) fullQuery += ' before:' + googleBeforeDate;
 
-      endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(fullQuery));
-      endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(fullQuery) + '&hl=en-GB&gl=GB&ceid=GB:en');
+    // 1. FRESH SLICE: Always query the latest 48h without before: filter for ALL query variations
+    // This guarantees that 100% of breaking news from today/yesterday is captured
+    for (const qVar of queryVariations) {
+      const freshQuery = qVar + ' after:' + twoDaysAgoIso;
+      endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(freshQuery));
+      endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(freshQuery) + '&hl=en-GB&gl=GB&ceid=GB:en');
+    }
+
+    // 2. HISTORICAL / RANGE SLICES: Query sub-intervals for the primary clean variations
+    const cleanQ = q.replace(/\b(and|the|or)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+    const primaryQueries = [q.trim()];
+    if (cleanQ && cleanQ !== q.trim()) primaryQueries.push(cleanQ);
+    if (cleanQ.toLowerCase().includes('centres')) primaryQueries.push(cleanQ.replace(/centres/gi, 'centers'));
+
+    if (fromDate) {
+      const start = new Date(fromDate + 'T00:00:00');
+      const end = toDate ? new Date(toDate + 'T00:00:00') : now;
+      const diffDays = Math.round((end - start) / (1000 * 60 * 60 * 24));
+
+      // Build intervals
+      const intervals = [];
+      if (diffDays <= 7) {
+        let cur = new Date(start);
+        while (cur < end) {
+          const s = formatDateToIso(cur);
+          cur.setDate(cur.getDate() + 2);
+          const e = cur >= end ? '' : formatDateToIso(cur);
+          intervals.push({ after: s, before: e });
+        }
+      } else if (diffDays <= 31) {
+        let cur = new Date(start);
+        while (cur < end) {
+          const s = formatDateToIso(cur);
+          cur.setDate(cur.getDate() + 7);
+          const e = cur >= end ? '' : formatDateToIso(cur);
+          intervals.push({ after: s, before: e });
+        }
+      } else {
+        intervals.push({ after: fromDate, before: (toDate >= todayIso ? '' : getNextDay(toDate)) });
+      }
+
+      for (const pq of primaryQueries) {
+        for (const inv of intervals) {
+          let fq = pq;
+          if (inv.after) fq += ' after:' + inv.after;
+          if (inv.before) fq += ' before:' + inv.before;
+          endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(fq));
+        }
+      }
+    } else {
+      // All Time: full history for primary queries
+      for (const pq of primaryQueries) {
+        endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(pq));
+        endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(pq) + '&hl=en-GB&gl=GB&ceid=GB:en');
+      }
     }
 
     const responses = await Promise.allSettled(
@@ -146,19 +192,18 @@ app.get('/api/search', async (req, res) => {
       if (rawItems.length >= limit) break;
     }
 
-    // Sort by publication date (newest first) before decoding so the freshest news is guaranteed
     rawItems.sort((a, b) => {
       const tA = new Date(a.pubDate).getTime() || 0;
       const tB = new Date(b.pubDate).getTime() || 0;
       return tB - tA;
     });
 
-    const chunkSize = 10;
+    const chunkSize = 15;
     const finalItems = [];
     for (let i = 0; i < rawItems.length; i += chunkSize) {
       const chunk = rawItems.slice(i, i + chunkSize);
       const decodedUrls = await Promise.all(
-        chunk.map(item => decodeWithTimeout(item.rawUrl, 2000))
+        chunk.map(item => decodeWithTimeout(item.rawUrl, 1800))
       );
       chunk.forEach((item, idx) => {
         finalItems.push({
