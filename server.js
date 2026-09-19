@@ -21,11 +21,11 @@ async function decodeFast(url) {
   ]);
 }
 
-function formatDateToIso(date) {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return y + '-' + m + '-' + d;
+function formatDateToIso(d) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return y + '-' + m + '-' + day;
 }
 
 function getNextDay(dateStr) {
@@ -47,50 +47,42 @@ function getNextDay(dateStr) {
 function generateDateChunks(fromDate, toDate) {
   const now = new Date();
   const todayIso = formatDateToIso(now);
-
-  if (!fromDate) {
-    const d2 = new Date(); d2.setDate(d2.getDate() - 2);
-    const d30 = new Date(); d30.setDate(d30.getDate() - 30);
-    const d90 = new Date(); d90.setDate(d90.getDate() - 90);
-    const d180 = new Date(); d180.setDate(d180.getDate() - 180);
-    const d365 = new Date(); d365.setDate(d365.getDate() - 365);
-
-    return [
-      { after: formatDateToIso(d2), before: '' },
-      { after: formatDateToIso(d30), before: formatDateToIso(d2) },
-      { after: formatDateToIso(d90), before: formatDateToIso(d30) },
-      { after: formatDateToIso(d180), before: formatDateToIso(d90) },
-      { after: formatDateToIso(d365), before: formatDateToIso(d180) },
-      { after: '', before: formatDateToIso(d365) }
-    ];
-  }
-
-  const start = new Date(fromDate + 'T00:00:00');
-  const end = toDate ? new Date(toDate + 'T00:00:00') : now;
-  const diffDays = Math.max(1, Math.round((end - start) / (1000 * 60 * 60 * 24)));
-
-  let stepDays = 1;
-  if (diffDays <= 7) stepDays = 1;         // 1-day chunks for <= 7 days
-  else if (diffDays <= 31) stepDays = 6;   // 6-day chunks for monthly searches
-  else if (diffDays <= 120) stepDays = 14; // 2-week chunks for quarterly searches
-  else stepDays = 30;                      // 1-month chunks for multi-month searches
+  const twoDaysAgo = new Date();
+  twoDaysAgo.setDate(twoDaysAgo.getDate() - 2);
+  const twoDaysAgoIso = formatDateToIso(twoDaysAgo);
 
   const chunks = [];
-  let cur = new Date(start);
-  while (cur < end) {
-    const chunkStart = formatDateToIso(cur);
-    cur.setDate(cur.getDate() + stepDays);
-    const isLast = cur >= end;
-    const chunkEnd = isLast
-      ? (toDate >= todayIso ? '' : getNextDay(toDate))
-      : formatDateToIso(cur);
-    chunks.push({ after: chunkStart, before: chunkEnd });
-  }
+  // 1. Fresh slice (last 48h to now) - ALWAYS included so today & yesterday are never pushed out
+  chunks.push({ after: twoDaysAgoIso, before: '' });
 
-  if (!toDate || toDate >= todayIso) {
-    const twoDaysAgo = new Date();
-    twoDaysAgo.setDate(twoDaysAgo.getDate() - 2);
-    chunks.unshift({ after: formatDateToIso(twoDaysAgo), before: '' });
+  // 2. Historical range chunks
+  if (fromDate) {
+    const start = new Date(fromDate + 'T00:00:00');
+    const end = toDate ? new Date(toDate + 'T00:00:00') : now;
+    const diffDays = Math.max(1, Math.round((end - start) / (1000 * 60 * 60 * 24)));
+
+    let step = 7;
+    if (diffDays <= 7) step = 7;
+    else if (diffDays <= 45) step = 10;
+    else step = 30;
+
+    let cur = new Date(start);
+    while (cur < end) {
+      const s = formatDateToIso(cur);
+      cur.setDate(cur.getDate() + step);
+      const isLast = cur >= end;
+      const e = isLast ? (toDate >= todayIso ? '' : getNextDay(toDate)) : formatDateToIso(cur);
+      chunks.push({ after: s, before: e });
+    }
+  } else {
+    // All Time: chunked back into time periods
+    const d30 = new Date(); d30.setDate(d30.getDate() - 30);
+    const d180 = new Date(); d180.setDate(d180.getDate() - 180);
+    const d365 = new Date(); d365.setDate(d365.getDate() - 365);
+    chunks.push({ after: formatDateToIso(d30), before: twoDaysAgoIso });
+    chunks.push({ after: formatDateToIso(d180), before: formatDateToIso(d30) });
+    chunks.push({ after: formatDateToIso(d365), before: formatDateToIso(d180) });
+    chunks.push({ after: '', before: formatDateToIso(d365) });
   }
 
   return chunks;
@@ -126,44 +118,31 @@ function expandQuery(q) {
 
 app.get('/api/search', async (req, res) => {
   try {
-    const { q, fromDate, toDate, max = 200 } = req.query;
+    const { q, fromDate, toDate, max = 500 } = req.query;
     if (!q) return res.status(400).json({ error: 'Query is required' });
 
     const queryVariations = expandQuery(q);
     const chunks = generateDateChunks(fromDate, toDate);
-    const limit = Math.min(parseInt(max, 10) || 200, 300);
-
-    const cleanQ = q.replace(/\b(and|the|or)\b/gi, ' ').replace(/\s+/g, ' ').trim();
-    const primaryQueries = [cleanQ || q.trim()];
-    if (cleanQ.toLowerCase().includes('centres')) {
-      primaryQueries.push(cleanQ.replace(/centres/gi, 'centers'));
-    }
+    const limit = Math.min(parseInt(max, 10) || 500, 1000);
 
     const endpoints = [];
 
-    // Query each chunk for the primary queries
-    for (const pq of primaryQueries) {
-      for (const chunk of chunks) {
-        let fq = pq;
-        if (chunk.after) fq += ' after:' + chunk.after;
-        if (chunk.before) fq += ' before:' + chunk.before;
+    // Query each chunk for each variation across global and UK editions
+    for (const qVar of queryVariations) {
+      for (const ch of chunks) {
+        let fq = qVar;
+        if (ch.after) fq += ' after:' + ch.after;
+        if (ch.before) fq += ' before:' + ch.before;
 
         endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(fq));
         endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(fq) + '&hl=en-GB&gl=GB&ceid=GB:en');
       }
     }
 
-    // Query live 48h for remaining subphrase variations
-    const twoDaysAgoIso = formatDateToIso(new Date(Date.now() - 2 * 86400000));
-    for (const qv of queryVariations) {
-      if (!primaryQueries.includes(qv)) {
-        const liveQuery = qv + ' after:' + twoDaysAgoIso;
-        endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(liveQuery));
-      }
-    }
+    const uniqueEndpoints = Array.from(new Set(endpoints));
 
     const responses = await Promise.allSettled(
-      endpoints.map(u => fetch(u, {
+      uniqueEndpoints.map(u => fetch(u, {
         headers: {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36'
         }
@@ -216,8 +195,8 @@ app.get('/api/search', async (req, res) => {
     });
 
     const startTime = Date.now();
-    const MAX_DECODE_MS = 3800;
-    const chunkSize = 25;
+    const MAX_DECODE_MS = 6500;
+    const chunkSize = 30;
     const finalItems = [];
 
     for (let i = 0; i < rawItems.length; i += chunkSize) {

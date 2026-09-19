@@ -399,7 +399,7 @@ async function fetchArticlesForTopic(query, fromDate, toDate) {
   // Query backend search endpoint with date range and max=100
   const params = new URLSearchParams({
     q: query,
-    max: '150'
+    max: '500'
   });
   if (fromDate) params.append('fromDate', fromDate);
   if (toDate) params.append('toDate', toDate);
