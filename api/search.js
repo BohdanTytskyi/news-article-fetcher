@@ -1,5 +1,6 @@
 const { GoogleDecoder } = require('google-news-url-decoder');
 const decoder = new GoogleDecoder();
+const VERCEL_FALLBACK_URL = 'https://news-article-fetcher-omega.vercel.app/api/search';
 
 async function decodeFast(url) {
   if (!url || !url.includes('news.google.com')) return url;
@@ -29,11 +30,16 @@ function getNextDay(dateStr) {
   return dateStr;
 }
 
-// Generate day-by-day chunks so no articles are lost to Google's 100-result cap
 function generateDateChunks(fromDate, toDate) {
   const now = new Date();
   const todayIso = formatDateToIso(now);
+  const twoDaysAgo = new Date();
+  twoDaysAgo.setDate(twoDaysAgo.getDate() - 2);
+  const twoDaysAgoIso = formatDateToIso(twoDaysAgo);
+
   const chunks = [];
+  // 1. LIVE SLICE: ALWAYS include last 48h without 'before' so today's news is 100% captured
+  chunks.push({ after: twoDaysAgoIso, before: '' });
 
   if (fromDate) {
     const start = new Date(fromDate + 'T00:00:00');
@@ -41,13 +47,11 @@ function generateDateChunks(fromDate, toDate) {
     const end = new Date(effectiveTo + 'T00:00:00');
     const diffDays = Math.max(1, Math.round((end - start) / (1000 * 60 * 60 * 24)));
 
-    // For ranges up to 45 days (e.g. 7 days, 30 days): SEARCH EVERY SINGLE DAY INDIVIDUALLY!
     if (diffDays <= 45) {
       let cur = new Date(start);
       while (cur <= end) {
         const curIso = formatDateToIso(cur);
         if (curIso === todayIso) {
-          // Today: after today with NO before so real-time articles are captured
           chunks.push({ after: curIso, before: '' });
         } else {
           chunks.push({ after: curIso, before: getNextDay(curIso) });
@@ -55,11 +59,9 @@ function generateDateChunks(fromDate, toDate) {
         cur.setDate(cur.getDate() + 1);
       }
     } else {
-      // For longer ranges (e.g. This Year):
       const recentCutoff = new Date(end);
       recentCutoff.setDate(recentCutoff.getDate() - 14);
 
-      // Prior to last 14 days: 7-day chunks
       let cur = new Date(start);
       while (cur < recentCutoff) {
         const s = formatDateToIso(cur);
@@ -68,7 +70,6 @@ function generateDateChunks(fromDate, toDate) {
         chunks.push({ after: s, before: nextEnd });
       }
 
-      // Recent 14 days: day-by-day
       let recCur = cur >= start ? cur : new Date(start);
       while (recCur <= end) {
         const curIso = formatDateToIso(recCur);
@@ -81,8 +82,6 @@ function generateDateChunks(fromDate, toDate) {
       }
     }
   } else {
-    // All Time (no fromDate):
-    // 1. Last 14 days: day-by-day
     for (let i = 0; i < 14; i++) {
       const d = new Date(); d.setDate(d.getDate() - i);
       const dIso = formatDateToIso(d);
@@ -92,19 +91,16 @@ function generateDateChunks(fromDate, toDate) {
         chunks.push({ after: dIso, before: getNextDay(dIso) });
       }
     }
-    // 2. 15 to 90 days: 7-day chunks
     for (let i = 14; i < 90; i += 7) {
       const dEnd = new Date(); dEnd.setDate(dEnd.getDate() - i);
       const dStart = new Date(); dStart.setDate(dStart.getDate() - (i + 7));
       chunks.push({ after: formatDateToIso(dStart), before: formatDateToIso(dEnd) });
     }
-    // 3. 90 to 365 days: 30-day chunks
     for (let i = 90; i < 365; i += 30) {
       const dEnd = new Date(); dEnd.setDate(dEnd.getDate() - i);
       const dStart = new Date(); dStart.setDate(dStart.getDate() - (i + 30));
       chunks.push({ after: formatDateToIso(dStart), before: formatDateToIso(dEnd) });
     }
-    // 4. Over a year ago
     const oneYearAgo = new Date(); oneYearAgo.setDate(oneYearAgo.getDate() - 365);
     chunks.push({ after: '', before: formatDateToIso(oneYearAgo) });
   }
@@ -122,6 +118,13 @@ function expandQuery(q) {
     variations.add(clean);
   }
 
+  // Key sub-phrase splitting (e.g. "Scotland and data centres and moratorium" -> "Scotland data centres" & "data centres moratorium")
+  const parts = raw.split(/\band\b/i).map(s => s.trim()).filter(Boolean);
+  if (parts.length >= 3) {
+    variations.add((parts[0] + ' ' + parts[1]).trim());
+    variations.add((parts[1] + ' ' + parts[2]).trim());
+  }
+
   const current = Array.from(variations);
   for (const item of current) {
     if (item.toLowerCase().includes('centres')) {
@@ -132,6 +135,31 @@ function expandQuery(q) {
   }
 
   return Array.from(variations);
+}
+
+// Fallback to Vercel cloud if local residential IP is blocked by Google (503)
+async function fallbackToCloud(q, fromDate, toDate, max) {
+  try {
+    const params = new URLSearchParams({ q, max: String(max || 1500) });
+    if (fromDate) params.append('fromDate', fromDate);
+    if (toDate) params.append('toDate', toDate);
+
+    console.log(`[Cloud Fallback] Fetching "${q}" via cloud runner...`);
+    const res = await fetch(`${VERCEL_FALLBACK_URL}?${params.toString()}`, {
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+      signal: AbortSignal.timeout(25000)
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.items && data.items.length) {
+        console.log(`[Cloud Fallback] Succeeded: ${data.items.length} items returned.`);
+        return data;
+      }
+    }
+  } catch (err) {
+    console.warn('[Cloud Fallback] Error:', err.message);
+  }
+  return null;
 }
 
 async function handleSearch(req, res) {
@@ -151,6 +179,7 @@ async function handleSearch(req, res) {
         if (ch.before) fq += ' before:' + ch.before;
 
         endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(fq));
+        endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(fq) + '&hl=en-GB&gl=GB&ceid=GB:en');
       }
     }
 
@@ -160,17 +189,44 @@ async function handleSearch(req, res) {
       uniqueEndpoints.map(u => fetch(u, {
         headers: {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+        },
+        signal: AbortSignal.timeout(4000)
+      }).then(async r => {
+        if (r.status === 503 || r.status === 429) {
+          throw new Error('RATE_LIMITED_' + r.status);
         }
-      }).then(r => r.text()))
+        return r.text();
+      }))
     );
+
+    let rateLimitedCount = 0;
+    let successfulTexts = [];
+
+    for (const p of responses) {
+      if (p.status === 'rejected' && (p.reason?.message?.includes('RATE_LIMITED') || p.reason?.message?.includes('503'))) {
+        rateLimitedCount++;
+      } else if (p.status === 'fulfilled') {
+        if (p.value.includes('<title>Sorry...</title>') || p.value.includes('Our systems have detected unusual traffic')) {
+          rateLimitedCount++;
+        } else {
+          successfulTexts.push(p.value);
+        }
+      }
+    }
+
+    if (rateLimitedCount > 2 || (successfulTexts.length === 0 && uniqueEndpoints.length > 0)) {
+      console.warn(`[Rate Limit Detected] Google returned 503 to local IP (${rateLimitedCount} blocked). Switching to cloud runner...`);
+      const cloudResult = await fallbackToCloud(q, fromDate, toDate, max);
+      if (cloudResult && cloudResult.items) {
+        return res.json(cloudResult);
+      }
+    }
 
     const rawItems = [];
     const seenLinks = new Set();
     const seenTitles = new Set();
 
-    for (const p of responses) {
-      if (p.status !== 'fulfilled') continue;
-      const xml = p.value;
+    for (const xml of successfulTexts) {
       const matches = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)];
       for (const m of matches) {
         const content = m[1];
@@ -203,6 +259,13 @@ async function handleSearch(req, res) {
       if (rawItems.length >= limit) break;
     }
 
+    if ((rawItems.length < 5 && rateLimitedCount > 0) || rawItems.length === 0) {
+      const cloudResult = await fallbackToCloud(q, fromDate, toDate, max);
+      if (cloudResult && cloudResult.items && cloudResult.items.length > rawItems.length) {
+        return res.json(cloudResult);
+      }
+    }
+
     rawItems.sort((a, b) => {
       const tA = new Date(a.pubDate).getTime() || 0;
       const tB = new Date(b.pubDate).getTime() || 0;
@@ -210,7 +273,7 @@ async function handleSearch(req, res) {
     });
 
     const startTime = Date.now();
-    const MAX_DECODE_MS = 3500;
+    const MAX_DECODE_MS = 4000;
     const chunkSize = 40;
     const finalItems = [];
 

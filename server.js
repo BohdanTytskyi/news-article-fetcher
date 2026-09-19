@@ -1,7 +1,6 @@
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
-const { GoogleDecoder } = require('google-news-url-decoder');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -11,6 +10,7 @@ app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 app.use(express.static(path.join(__dirname)));
 
+const { GoogleDecoder } = require('google-news-url-decoder');
 const decoder = new GoogleDecoder();
 const VERCEL_FALLBACK_URL = 'https://news-article-fetcher-omega.vercel.app/api/search';
 
@@ -42,11 +42,16 @@ function getNextDay(dateStr) {
   return dateStr;
 }
 
-// Generate date chunks (day-by-day for up to 45 days)
 function generateDateChunks(fromDate, toDate) {
   const now = new Date();
   const todayIso = formatDateToIso(now);
+  const twoDaysAgo = new Date();
+  twoDaysAgo.setDate(twoDaysAgo.getDate() - 2);
+  const twoDaysAgoIso = formatDateToIso(twoDaysAgo);
+
   const chunks = [];
+  // 1. LIVE SLICE: ALWAYS include last 48h without 'before' so today's news is 100% captured
+  chunks.push({ after: twoDaysAgoIso, before: '' });
 
   if (fromDate) {
     const start = new Date(fromDate + 'T00:00:00');
@@ -125,6 +130,13 @@ function expandQuery(q) {
     variations.add(clean);
   }
 
+  // Key sub-phrase splitting (e.g. "Scotland and data centres and moratorium" -> "Scotland data centres" & "data centres moratorium")
+  const parts = raw.split(/\band\b/i).map(s => s.trim()).filter(Boolean);
+  if (parts.length >= 3) {
+    variations.add((parts[0] + ' ' + parts[1]).trim());
+    variations.add((parts[1] + ' ' + parts[2]).trim());
+  }
+
   const current = Array.from(variations);
   for (const item of current) {
     if (item.toLowerCase().includes('centres')) {
@@ -137,7 +149,7 @@ function expandQuery(q) {
   return Array.from(variations);
 }
 
-// Transparent fallback to Vercel cloud API if local residential IP is blocked by Google (503)
+// Fallback to Vercel cloud if local residential IP is blocked by Google (503)
 async function fallbackToCloud(q, fromDate, toDate, max) {
   try {
     const params = new URLSearchParams({ q, max: String(max || 1500) });
@@ -162,7 +174,7 @@ async function fallbackToCloud(q, fromDate, toDate, max) {
   return null;
 }
 
-app.get('/api/search', async (req, res) => {
+async function handleSearch(req, res) {
   try {
     const { q, fromDate, toDate, max = 1500 } = req.query;
     if (!q) return res.status(400).json({ error: 'Query is required' });
@@ -179,6 +191,7 @@ app.get('/api/search', async (req, res) => {
         if (ch.before) fq += ' before:' + ch.before;
 
         endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(fq));
+        endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(fq) + '&hl=en-GB&gl=GB&ceid=GB:en');
       }
     }
 
@@ -198,7 +211,6 @@ app.get('/api/search', async (req, res) => {
       }))
     );
 
-    // Check if Google blocked local IP
     let rateLimitedCount = 0;
     let successfulTexts = [];
 
@@ -214,7 +226,6 @@ app.get('/api/search', async (req, res) => {
       }
     }
 
-    // If local IP is rate-limited by Google (or majority of requests failed due to 503), immediately route through Cloud Fallback!
     if (rateLimitedCount > 2 || (successfulTexts.length === 0 && uniqueEndpoints.length > 0)) {
       console.warn(`[Rate Limit Detected] Google returned 503 to local IP (${rateLimitedCount} blocked). Switching to cloud runner...`);
       const cloudResult = await fallbackToCloud(q, fromDate, toDate, max);
@@ -260,7 +271,6 @@ app.get('/api/search', async (req, res) => {
       if (rawItems.length >= limit) break;
     }
 
-    // If local results are suspiciously low due to partial blocking, attempt cloud fallback
     if ((rawItems.length < 5 && rateLimitedCount > 0) || rawItems.length === 0) {
       const cloudResult = await fallbackToCloud(q, fromDate, toDate, max);
       if (cloudResult && cloudResult.items && cloudResult.items.length > rawItems.length) {
@@ -275,7 +285,7 @@ app.get('/api/search', async (req, res) => {
     });
 
     const startTime = Date.now();
-    const MAX_DECODE_MS = 6000;
+    const MAX_DECODE_MS = 4000;
     const chunkSize = 40;
     const finalItems = [];
 
@@ -311,7 +321,10 @@ app.get('/api/search', async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
-});
+}
+
+
+app.get('/api/search', handleSearch);
 
 app.listen(PORT, () => {
   console.log('Article Collector web app is running at http://localhost:' + PORT);
