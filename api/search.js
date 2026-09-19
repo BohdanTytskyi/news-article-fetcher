@@ -1,11 +1,11 @@
 const { GoogleDecoder } = require('google-news-url-decoder');
 const decoder = new GoogleDecoder();
 
-async function decodeWithTimeout(url, ms = 1500) {
+async function decodeFast(url) {
   if (!url || !url.includes('news.google.com')) return url;
   return Promise.race([
     decoder.decode(url).then(r => (r && r.status && r.decoded_url) ? r.decoded_url : url).catch(() => url),
-    new Promise(resolve => setTimeout(() => resolve(url), ms))
+    new Promise(resolve => setTimeout(() => resolve(url), 800))
   ]);
 }
 
@@ -30,6 +30,58 @@ function getNextDay(dateStr) {
     }
   } catch {}
   return dateStr;
+}
+
+function generateDateChunks(fromDate, toDate) {
+  const now = new Date();
+  const todayIso = formatDateToIso(now);
+
+  if (!fromDate) {
+    const d2 = new Date(); d2.setDate(d2.getDate() - 2);
+    const d30 = new Date(); d30.setDate(d30.getDate() - 30);
+    const d90 = new Date(); d90.setDate(d90.getDate() - 90);
+    const d180 = new Date(); d180.setDate(d180.getDate() - 180);
+    const d365 = new Date(); d365.setDate(d365.getDate() - 365);
+
+    return [
+      { after: formatDateToIso(d2), before: '' },
+      { after: formatDateToIso(d30), before: formatDateToIso(d2) },
+      { after: formatDateToIso(d90), before: formatDateToIso(d30) },
+      { after: formatDateToIso(d180), before: formatDateToIso(d90) },
+      { after: formatDateToIso(d365), before: formatDateToIso(d180) },
+      { after: '', before: formatDateToIso(d365) }
+    ];
+  }
+
+  const start = new Date(fromDate + 'T00:00:00');
+  const end = toDate ? new Date(toDate + 'T00:00:00') : now;
+  const diffDays = Math.max(1, Math.round((end - start) / (1000 * 60 * 60 * 24)));
+
+  let stepDays = 1;
+  if (diffDays <= 7) stepDays = 1;         // 1-day chunks for <= 7 days
+  else if (diffDays <= 31) stepDays = 6;   // 6-day chunks for monthly searches
+  else if (diffDays <= 120) stepDays = 14; // 2-week chunks for quarterly searches
+  else stepDays = 30;                      // 1-month chunks for multi-month searches
+
+  const chunks = [];
+  let cur = new Date(start);
+  while (cur < end) {
+    const chunkStart = formatDateToIso(cur);
+    cur.setDate(cur.getDate() + stepDays);
+    const isLast = cur >= end;
+    const chunkEnd = isLast
+      ? (toDate >= todayIso ? '' : getNextDay(toDate))
+      : formatDateToIso(cur);
+    chunks.push({ after: chunkStart, before: chunkEnd });
+  }
+
+  if (!toDate || toDate >= todayIso) {
+    const twoDaysAgo = new Date();
+    twoDaysAgo.setDate(twoDaysAgo.getDate() - 2);
+    chunks.unshift({ after: formatDateToIso(twoDaysAgo), before: '' });
+  }
+
+  return chunks;
 }
 
 function expandQuery(q) {
@@ -68,69 +120,37 @@ module.exports = async (req, res) => {
   }
 
   try {
-    const { q, fromDate, toDate, max = 150 } = req.query;
+    const { q, fromDate, toDate, max = 200 } = req.query;
     if (!q) return res.status(400).json({ error: 'Query is required' });
 
     const queryVariations = expandQuery(q);
-    const limit = Math.min(parseInt(max, 10) || 150, 200);
+    const chunks = generateDateChunks(fromDate, toDate);
+    const limit = Math.min(parseInt(max, 10) || 200, 300);
 
-    const now = new Date();
-    const todayIso = formatDateToIso(now);
-    const twoDaysAgo = new Date();
-    twoDaysAgo.setDate(twoDaysAgo.getDate() - 2);
-    const twoDaysAgoIso = formatDateToIso(twoDaysAgo);
+    const cleanQ = q.replace(/\b(and|the|or)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+    const primaryQueries = [cleanQ || q.trim()];
+    if (cleanQ.toLowerCase().includes('centres')) {
+      primaryQueries.push(cleanQ.replace(/centres/gi, 'centers'));
+    }
 
     const endpoints = [];
 
-    for (const qVar of queryVariations) {
-      const freshQuery = qVar + ' after:' + twoDaysAgoIso;
-      endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(freshQuery));
-      endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(freshQuery) + '&hl=en-GB&gl=GB&ceid=GB:en');
+    for (const pq of primaryQueries) {
+      for (const chunk of chunks) {
+        let fq = pq;
+        if (chunk.after) fq += ' after:' + chunk.after;
+        if (chunk.before) fq += ' before:' + chunk.before;
+
+        endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(fq));
+        endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(fq) + '&hl=en-GB&gl=GB&ceid=GB:en');
+      }
     }
 
-    const cleanQ = q.replace(/\b(and|the|or)\b/gi, ' ').replace(/\s+/g, ' ').trim();
-    const primaryQueries = [q.trim()];
-    if (cleanQ && cleanQ !== q.trim()) primaryQueries.push(cleanQ);
-    if (cleanQ.toLowerCase().includes('centres')) primaryQueries.push(cleanQ.replace(/centres/gi, 'centers'));
-
-    if (fromDate) {
-      const start = new Date(fromDate + 'T00:00:00');
-      const end = toDate ? new Date(toDate + 'T00:00:00') : now;
-      const diffDays = Math.round((end - start) / (1000 * 60 * 60 * 24));
-
-      const intervals = [];
-      if (diffDays <= 7) {
-        let cur = new Date(start);
-        while (cur < end) {
-          const s = formatDateToIso(cur);
-          cur.setDate(cur.getDate() + 2);
-          const e = cur >= end ? '' : formatDateToIso(cur);
-          intervals.push({ after: s, before: e });
-        }
-      } else if (diffDays <= 31) {
-        let cur = new Date(start);
-        while (cur < end) {
-          const s = formatDateToIso(cur);
-          cur.setDate(cur.getDate() + 7);
-          const e = cur >= end ? '' : formatDateToIso(cur);
-          intervals.push({ after: s, before: e });
-        }
-      } else {
-        intervals.push({ after: fromDate, before: (toDate >= todayIso ? '' : getNextDay(toDate)) });
-      }
-
-      for (const pq of primaryQueries) {
-        for (const inv of intervals) {
-          let fq = pq;
-          if (inv.after) fq += ' after:' + inv.after;
-          if (inv.before) fq += ' before:' + inv.before;
-          endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(fq));
-        }
-      }
-    } else {
-      for (const pq of primaryQueries) {
-        endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(pq));
-        endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(pq) + '&hl=en-GB&gl=GB&ceid=GB:en');
+    const twoDaysAgoIso = formatDateToIso(new Date(Date.now() - 2 * 86400000));
+    for (const qv of queryVariations) {
+      if (!primaryQueries.includes(qv)) {
+        const liveQuery = qv + ' after:' + twoDaysAgoIso;
+        endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(liveQuery));
       }
     }
 
@@ -187,21 +207,37 @@ module.exports = async (req, res) => {
       return tB - tA;
     });
 
-    const chunkSize = 15;
+    const startTime = Date.now();
+    const MAX_DECODE_MS = 3800;
+    const chunkSize = 25;
     const finalItems = [];
+
     for (let i = 0; i < rawItems.length; i += chunkSize) {
       const chunk = rawItems.slice(i, i + chunkSize);
-      const decodedUrls = await Promise.all(
-        chunk.map(item => decodeWithTimeout(item.rawUrl, 1800))
-      );
-      chunk.forEach((item, idx) => {
-        finalItems.push({
-          title: item.title,
-          outlet: item.outlet,
-          url: decodedUrls[idx] || item.rawUrl,
-          pubDate: item.pubDate
+      const timeLeft = MAX_DECODE_MS - (Date.now() - startTime);
+
+      if (timeLeft > 500) {
+        const decodedUrls = await Promise.all(
+          chunk.map(item => decodeFast(item.rawUrl))
+        );
+        chunk.forEach((item, idx) => {
+          finalItems.push({
+            title: item.title,
+            outlet: item.outlet,
+            url: decodedUrls[idx] || item.rawUrl,
+            pubDate: item.pubDate
+          });
         });
-      });
+      } else {
+        chunk.forEach(item => {
+          finalItems.push({
+            title: item.title,
+            outlet: item.outlet,
+            url: item.rawUrl,
+            pubDate: item.pubDate
+          });
+        });
+      }
     }
 
     res.json({ status: 'ok', total: finalItems.length, items: finalItems });
