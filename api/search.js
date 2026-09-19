@@ -210,7 +210,7 @@ async function handleSearch(req, res) {
     });
 
     const startTime = Date.now();
-    const MAX_DECODE_MS = 6000;
+    const MAX_DECODE_MS = 3500;
     const chunkSize = 40;
     const finalItems = [];
 
