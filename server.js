@@ -42,7 +42,9 @@ function getNextDay(dateStr) {
   return dateStr;
 }
 
-function generateDateChunks(fromDate, toDate) {
+// UNIFIED date chunk generator for both Fast and Deep modes
+// Single source of truth: guarantees today is captured identically in both modes!
+function generateDateChunks(fromDate, toDate, isFast = false) {
   const now = new Date();
   const todayIso = formatDateToIso(now);
   const twoDaysAgo = new Date();
@@ -50,8 +52,20 @@ function generateDateChunks(fromDate, toDate) {
   const twoDaysAgoIso = formatDateToIso(twoDaysAgo);
 
   const chunks = [];
+  // 1. LIVE SLICE: ALWAYS include last 48h (after:twoDaysAgo with NO before) so today's news is 100% captured
+  // Identical in Fast Mode and Deep Mode!
   chunks.push({ after: twoDaysAgoIso, before: '' });
 
+  // If Fast Mode: only 1 additional historical range chunk is needed (instant, max 100 items)
+  if (isFast) {
+    if (fromDate && fromDate < twoDaysAgoIso) {
+      const histEnd = (toDate && toDate < todayIso) ? getNextDay(toDate) : twoDaysAgoIso;
+      chunks.push({ after: fromDate, before: histEnd });
+    }
+    return chunks;
+  }
+
+  // Deep Mode: day-by-day collection for thorough archives
   if (fromDate) {
     const start = new Date(fromDate + 'T00:00:00');
     const effectiveTo = toDate && toDate <= todayIso ? toDate : todayIso;
@@ -158,30 +172,18 @@ async function handleSearch(req, res) {
     const isFast = fast === '1' || fast === 'true' || fast === 'on';
     const limit = isFast ? Math.min(parseInt(max, 10) || 100, 100) : Math.min(parseInt(max, 10) || 1500, 3000);
 
-    const endpoints = [];
+    // UNIFIED PIPELINE FOR BOTH FAST AND DEEP MODES
+    const queryVariations = expandQuery(q);
+    const chunks = generateDateChunks(fromDate, toDate, isFast);
 
-    if (isFast) {
-      // FAST MODE: Direct query without date chunking (instant ~1-2s, up to 100 items)
-      const queryVariations = expandQuery(q);
-      for (const qVar of queryVariations) {
+    const endpoints = [];
+    for (const qVar of queryVariations) {
+      for (const ch of chunks) {
         let fq = qVar;
-        if (fromDate) fq += ' after:' + fromDate;
-        if (toDate) fq += ' before:' + getNextDay(toDate);
+        if (ch.after) fq += ' after:' + ch.after;
+        if (ch.before) fq += ' before:' + ch.before;
 
         endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(fq) + '&hl=en-GB&gl=GB&ceid=GB:en');
-      }
-    } else {
-      // DEEP MODE: Day-by-day thorough collection across the date range
-      const queryVariations = expandQuery(q);
-      const chunks = generateDateChunks(fromDate, toDate);
-      for (const qVar of queryVariations) {
-        for (const ch of chunks) {
-          let fq = qVar;
-          if (ch.after) fq += ' after:' + ch.after;
-          if (ch.before) fq += ' before:' + ch.before;
-
-          endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(fq) + '&hl=en-GB&gl=GB&ceid=GB:en');
-        }
       }
     }
 
@@ -275,7 +277,7 @@ async function handleSearch(req, res) {
     });
 
     const startTime = Date.now();
-    const MAX_DECODE_MS = isFast ? 1500 : 2500;
+    const MAX_DECODE_MS = isFast ? 1200 : 2500;
     const chunkSize = 40;
     const finalItems = [];
 
