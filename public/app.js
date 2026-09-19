@@ -51,6 +51,24 @@ function applyTheme(theme) {
   }
 }
 
+// Restore saved settings & search topics across browser sessions
+function initSavedSettings() {
+  const savedTopics = localStorage.getItem('article_collector_topics');
+  if (savedTopics !== null && savedTopics.trim().length > 0) {
+    searchQueriesInput.value = savedTopics;
+  }
+
+  const savedGroup = localStorage.getItem('article_collector_group_mode');
+  if (savedGroup) {
+    groupModeSelect.value = savedGroup;
+  }
+
+  const savedFormat = localStorage.getItem('article_collector_date_format');
+  if (savedFormat) {
+    dateFormatSelect.value = savedFormat;
+  }
+}
+
 // Date Range Helpers
 function formatDateToIso(date) {
   const y = date.getFullYear();
@@ -443,6 +461,9 @@ async function handleSearch(e) {
     return;
   }
 
+  // Persist current topics in localStorage
+  localStorage.setItem('article_collector_topics', searchQueriesInput.value);
+
   const fromDate = fromDateInput.value;
   const toDate = toDateInput.value;
 
@@ -568,8 +589,20 @@ function setupEvents() {
   copyRichBtn.addEventListener('click', copyForDocs);
   copyMdBtn.addEventListener('click', copyAsMarkdown);
 
-  groupModeSelect.addEventListener('change', renderDocumentPreview);
-  dateFormatSelect.addEventListener('change', renderDocumentPreview);
+  // Auto-save topics when typing
+  searchQueriesInput.addEventListener('input', () => {
+    localStorage.setItem('article_collector_topics', searchQueriesInput.value);
+  });
+
+  // Auto-save format options
+  groupModeSelect.addEventListener('change', () => {
+    localStorage.setItem('article_collector_group_mode', groupModeSelect.value);
+    renderDocumentPreview();
+  });
+  dateFormatSelect.addEventListener('change', () => {
+    localStorage.setItem('article_collector_date_format', dateFormatSelect.value);
+    renderDocumentPreview();
+  });
 
   // Theme Toggle Button
   themeToggleBtn.addEventListener('click', () => {
@@ -602,5 +635,6 @@ function setupEvents() {
 
 // Boot
 initTheme();
+initSavedSettings();
 setupEvents();
 detectBackend();
