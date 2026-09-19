@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Article Link Collector</title>
-  <meta name="description" content="Minimalist news search by date and topic with 1-click formatted copy for Word, Docs, and Markdown.">
+  <meta name="description" content="Minimalist news search by date range and topic with 1-click formatted copy for Word, Docs, and Markdown.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -12,7 +12,7 @@
 </head>
 <body>
   <div class="wrapper">
-    <!-- Clean Header -->
+    <!-- Header -->
     <header class="header">
       <div class="brand">
         <span class="brand-icon">📰</span>
@@ -26,9 +26,9 @@
       </div>
     </header>
 
-    <!-- Main Container: Sidebar + Preview -->
+    <!-- Main Grid: Sidebar + Preview -->
     <div class="content-grid">
-      <!-- Left: Simple Clean Inputs -->
+      <!-- Left Sidebar -->
       <aside class="sidebar">
         <form id="searchForm">
           <!-- Topics Input -->
@@ -39,48 +39,34 @@ APRS and Data Centres
 Scotland and data centres and moratorium</textarea>
           </div>
 
-          <!-- Date Input & Mode -->
+          <!-- Date Range Input -->
           <div class="field">
-            <div class="label-row">
-              <label for="targetDate">Date</label>
-              <div class="date-quick">
-                <button type="button" id="btnToday" class="link-btn">Today</button>
-                <button type="button" id="btnYesterday" class="link-btn">Yesterday</button>
+            <label>Date Range</label>
+            <div class="date-presets">
+              <button type="button" class="preset-chip" data-preset="7d">Last 7 Days</button>
+              <button type="button" class="preset-chip" data-preset="30d">Last 30 Days</button>
+              <button type="button" class="preset-chip" data-preset="year">This Year</button>
+              <button type="button" class="preset-chip active" data-preset="all">All Time</button>
+            </div>
+            <div class="date-range-row">
+              <div class="date-subfield">
+                <span>From Date</span>
+                <input type="date" id="fromDate">
+              </div>
+              <div class="date-subfield">
+                <span>To Date</span>
+                <input type="date" id="toDate">
               </div>
             </div>
-            <input type="date" id="targetDate" required>
-            
-            <!-- Date Filter Mode -->
-            <div class="date-filter-options">
-              <label class="radio-label">
-                <input type="radio" name="dateFilterMode" value="exact">
-                <span>Only this date</span>
-              </label>
-              <label class="radio-label">
-                <input type="radio" name="dateFilterMode" value="recent" checked>
-                <span>Recent up to this date</span>
-              </label>
-            </div>
           </div>
 
-          <!-- Grouping & Format Options -->
-          <div class="field">
-            <label for="groupModeSelect">Output Layout</label>
-            <select id="groupModeSelect">
-              <option value="grouped" selected>Date ➔ List of articles (Grouped)</option>
-              <option value="individual">Date above each article (Individual)</option>
-            </select>
-          </div>
-
-          <!-- Source & Region -->
+          <!-- Layout & Format -->
           <div class="field-row">
             <div class="field">
-              <label for="regionSelect">Region</label>
-              <select id="regionSelect">
-                <option value="GB:en" selected>UK (United Kingdom)</option>
-                <option value="US:en">US (United States)</option>
-                <option value="UA:uk">Ukraine (Україна)</option>
-                <option value="WORLD:en">Global</option>
+              <label for="groupModeSelect">Output Layout</label>
+              <select id="groupModeSelect">
+                <option value="grouped" selected>Grouped by Date</option>
+                <option value="individual">Date above each</option>
               </select>
             </div>
             <div class="field">
@@ -100,13 +86,13 @@ Scotland and data centres and moratorium</textarea>
         </form>
 
         <div class="sidebar-tip">
-          <p>💡 <strong>Preview layout:</strong><br>
+          <p>💡 <strong>Output format:</strong><br>
           <strong>Date (bold)</strong><br>
-          <a href="#" class="tip-link">[Newspaper Name]</a> – Article title</p>
+          <a href="#" class="tip-link">[Publisher Name]</a> – Article title</p>
         </div>
       </aside>
 
-      <!-- Right: Document Preview & One-Click Copy -->
+      <!-- Right Preview Area -->
       <main class="main-preview">
         <div class="preview-toolbar">
           <div class="preview-title">
@@ -136,10 +122,10 @@ Scotland and data centres and moratorium</textarea>
         <!-- Progress Spinner -->
         <div id="searchLoader" class="loader-row hidden">
           <span class="spinner"></span>
-          <span id="loaderText">Fetching and organizing articles...</span>
+          <span id="loaderText">Searching articles across all sources...</span>
         </div>
 
-        <!-- Document Sheet (High contrast, clearly visible border) -->
+        <!-- Document Sheet -->
         <div id="docPaper" class="doc-paper">
           <div id="emptyState" class="doc-empty">
             <p>No articles found yet. Click <strong>"Search Articles"</strong> to fetch results.</p>
@@ -155,7 +141,7 @@ Scotland and data centres and moratorium</textarea>
     </div>
   </div>
 
-  <!-- Toast message -->
+  <!-- Toast -->
   <div id="toast" class="toast hidden">Copied to clipboard!</div>
 
   <script src="app.js"></script>

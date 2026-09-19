@@ -8,13 +8,12 @@ let state = {
 // DOM Elements
 const searchForm = document.getElementById('searchForm');
 const searchQueriesInput = document.getElementById('searchQueries');
-const targetDateInput = document.getElementById('targetDate');
+const fromDateInput = document.getElementById('fromDate');
+const toDateInput = document.getElementById('toDate');
 const groupModeSelect = document.getElementById('groupModeSelect');
-const regionSelect = document.getElementById('regionSelect');
 const dateFormatSelect = document.getElementById('dateFormatSelect');
 const searchSubmitBtn = document.getElementById('searchSubmitBtn');
-const btnToday = document.getElementById('btnToday');
-const btnYesterday = document.getElementById('btnYesterday');
+const presetChips = document.querySelectorAll('.preset-chip');
 
 const docContent = document.getElementById('docContent');
 const emptyState = document.getElementById('emptyState');
@@ -52,19 +51,46 @@ function applyTheme(theme) {
   }
 }
 
-// Initialize Date to Today by default
-function initDefaultDate() {
-  const now = new Date();
-  targetDateInput.value = now.toISOString().split('T')[0];
+// Date Range Helpers
+function formatDateToIso(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 }
 
-// Check if local/hosted Node backend is running
+function applyPreset(presetName) {
+  presetChips.forEach(chip => {
+    chip.classList.toggle('active', chip.dataset.preset === presetName);
+  });
+
+  const today = new Date();
+  if (presetName === '7d') {
+    const d = new Date();
+    d.setDate(d.getDate() - 7);
+    fromDateInput.value = formatDateToIso(d);
+    toDateInput.value = formatDateToIso(today);
+  } else if (presetName === '30d') {
+    const d = new Date();
+    d.setDate(d.getDate() - 30);
+    fromDateInput.value = formatDateToIso(d);
+    toDateInput.value = formatDateToIso(today);
+  } else if (presetName === 'year') {
+    fromDateInput.value = `${today.getFullYear()}-01-01`;
+    toDateInput.value = formatDateToIso(today);
+  } else if (presetName === 'all') {
+    fromDateInput.value = '';
+    toDateInput.value = '';
+  }
+}
+
+// Check if local or hosted backend is accessible
 async function detectBackend() {
   try {
-    const res = await fetch('/api/search?q=test&max=1', { signal: AbortSignal.timeout(1500) });
+    const res = await fetch('/api/search?q=test&max=1', { signal: AbortSignal.timeout(2000) });
     if (res.ok) {
       state.hasBackend = true;
-      console.log('Backend active with direct URL decoder.');
+      console.log('Backend search API active with multi-edition search & URL decoder.');
       return;
     }
   } catch {}
@@ -76,12 +102,12 @@ function getIsoDate(dateStr) {
   if (!dateStr) return '';
   const d = new Date(dateStr);
   if (isNaN(d.getTime())) return '';
-  return d.toISOString().split('T')[0];
+  return formatDateToIso(d);
 }
 
 // Format Date according to style preference
 function formatDate(dateStr, format) {
-  if (!dateStr) return 'Date unknown';
+  if (!dateStr) return 'Recent';
   const d = new Date(dateStr);
   if (isNaN(d.getTime())) return dateStr;
 
@@ -112,8 +138,13 @@ function formatDate(dateStr, format) {
 
 // Clean title and extract outlet
 function cleanTitleAndOutlet(rawTitle, rawLink) {
-  let title = rawTitle.trim();
-  title = title.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+  let title = (rawTitle || '').trim();
+  title = title
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>');
 
   let outlet = '';
   const lastDash = title.lastIndexOf(' - ');
@@ -127,176 +158,35 @@ function cleanTitleAndOutlet(rawTitle, rawLink) {
       const u = new URL(rawLink);
       outlet = u.hostname.replace('www.', '');
     } catch {
-      outlet = 'News Outlet';
+      outlet = 'News Source';
     }
   }
 
-  return { title, outlet: outlet || 'News Outlet' };
-}
-
-// Extract direct URL if it's a Bing or Google redirect link
-function extractDirectUrl(rawUrl) {
-  if (!rawUrl) return '';
-  const bingMatch = rawUrl.match(/url=([^&]+)/);
-  if (bingMatch) {
-    try {
-      return decodeURIComponent(bingMatch[1]);
-    } catch {}
-  }
-  return rawUrl;
+  return { title, outlet: outlet || 'News Source' };
 }
 
 // Group articles by ISO date
 function groupArticlesByDate(articles) {
   const groups = {};
-  for (const a of articles) {
-    const iso = getIsoDate(a.pubDate) || 'unknown';
+  articles.forEach((item, index) => {
+    const iso = getIsoDate(item.pubDate) || 'unknown';
     if (!groups[iso]) groups[iso] = [];
-    groups[iso].push(a);
-  }
-  return groups;
+    groups[iso].push({ ...item, originalIndex: index });
+  });
+
+  const sortedDates = Object.keys(groups).sort((a, b) => {
+    if (a === 'unknown') return 1;
+    if (b === 'unknown') return -1;
+    return b.localeCompare(a); // Newest first
+  });
+
+  return sortedDates.map(dateKey => ({
+    dateKey,
+    articles: groups[dateKey]
+  }));
 }
 
-// Generate Markdown Text (Guaranteed **Bold Date** and [Outlet](URL) – Title)
-function getMarkdownText() {
-  const dateFormat = dateFormatSelect.value;
-  const isGrouped = groupModeSelect.value === 'grouped';
-
-  if (!state.articles.length) return '';
-
-  if (isGrouped) {
-    const groups = groupArticlesByDate(state.articles);
-    let output = '';
-    for (const iso of Object.keys(groups)) {
-      const formattedDate = formatDate(iso, dateFormat);
-      output += `**${formattedDate}**\n`;
-      for (const a of groups[iso]) {
-        output += `[${a.outlet}](${a.url}) – ${a.title}\n`;
-      }
-      output += '\n';
-    }
-    return output.trim();
-  } else {
-    return state.articles
-      .map(a => {
-        const dateStr = formatDate(a.pubDate, dateFormat);
-        return `**${dateStr}**\n[${a.outlet}](${a.url}) – ${a.title}`;
-      })
-      .join('\n\n');
-  }
-}
-
-// Generate Semantic Rich HTML for Word / Google Docs
-// Using <b> and <p> so that pasted text preserves bolding and links everywhere
-function getRichHtml() {
-  const dateFormat = dateFormatSelect.value;
-  const isGrouped = groupModeSelect.value === 'grouped';
-
-  if (!state.articles.length) return '';
-
-  let htmlBody = '';
-
-  if (isGrouped) {
-    const groups = groupArticlesByDate(state.articles);
-    for (const iso of Object.keys(groups)) {
-      const formattedDate = formatDate(iso, dateFormat);
-      const itemsList = groups[iso]
-        .map(a => `
-          <p style="margin: 0 0 6pt 0; padding: 0;">
-            <a href="${escapeHtml(a.url)}" style="color: #0969da; text-decoration: underline;">${escapeHtml(a.outlet)}</a> – ${escapeHtml(a.title)}
-          </p>
-        `)
-        .join('');
-
-      htmlBody += `
-        <div style="margin-bottom: 16pt;">
-          <p style="margin: 0 0 4pt 0; padding: 0;"><b>${escapeHtml(formattedDate)}</b></p>
-          <div style="padding-left: 2pt;">${itemsList}</div>
-        </div>
-      `;
-    }
-  } else {
-    htmlBody = state.articles
-      .map(a => {
-        const dateStr = formatDate(a.pubDate, dateFormat);
-        return `
-          <div style="margin-bottom: 14pt;">
-            <p style="margin: 0 0 3pt 0; padding: 0;"><b>${escapeHtml(dateStr)}</b></p>
-            <p style="margin: 0; padding: 0;"><a href="${escapeHtml(a.url)}" style="color: #0969da; text-decoration: underline;">${escapeHtml(a.outlet)}</a> – ${escapeHtml(a.title)}</p>
-          </div>
-        `;
-      })
-      .join('');
-  }
-
-  return `
-    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 11pt; line-height: 1.5; color: #0f172a;">
-      ${htmlBody}
-    </div>
-  `;
-}
-
-function escapeHtml(str) {
-  if (!str) return '';
-  return str.replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#039;');
-}
-
-// Copy a single date block (Guaranteed Bold Date + Active Links)
-window.copyGroupBlock = async function(iso) {
-  const groups = groupArticlesByDate(state.articles);
-  const items = groups[iso] || [];
-  if (!items.length) return;
-
-  const dateFormat = dateFormatSelect.value;
-  const formattedDate = formatDate(iso, dateFormat);
-
-  // Clean Markdown with bold date
-  let mdText = `**${formattedDate}**\n`;
-  for (const a of items) {
-    mdText += `[${a.outlet}](${a.url}) – ${a.title}\n`;
-  }
-  mdText = mdText.trim();
-
-  // Semantic HTML with <b> and <a>
-  const itemsHtml = items.map(a => `
-    <p style="margin: 0 0 6pt 0; padding: 0;">
-      <a href="${escapeHtml(a.url)}" style="color: #0969da; text-decoration: underline;">${escapeHtml(a.outlet)}</a> – ${escapeHtml(a.title)}
-    </p>
-  `).join('');
-
-  const richHtml = `
-    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 11pt; line-height: 1.5; color: #0f172a;">
-      <p style="margin: 0 0 4pt 0; padding: 0;"><b>${escapeHtml(formattedDate)}</b></p>
-      <div style="padding-left: 2pt;">${itemsHtml}</div>
-    </div>
-  `;
-
-  try {
-    if (navigator.clipboard && window.ClipboardItem) {
-      const item = new ClipboardItem({
-        'text/html': new Blob([richHtml], { type: 'text/html' }),
-        'text/plain': new Blob([mdText], { type: 'text/plain' })
-      });
-      await navigator.clipboard.write([item]);
-    } else {
-      await navigator.clipboard.writeText(mdText);
-    }
-    showToast(`Copied ${formattedDate} block! ✅`);
-  } catch {
-    try {
-      await navigator.clipboard.writeText(mdText);
-      showToast(`Copied ${formattedDate}! ✅`);
-    } catch {
-      showToast('Copy failed');
-    }
-  }
-};
-
-// Update Document Preview UI
+// Render Document Preview
 function renderDocumentPreview() {
   const count = state.articles.length;
   articleCountBadge.textContent = `${count} article${count === 1 ? '' : 's'}`;
@@ -309,129 +199,212 @@ function renderDocumentPreview() {
   }
 
   emptyState.classList.add('hidden');
+  const groupMode = groupModeSelect.value;
   const dateFormat = dateFormatSelect.value;
-  const isGrouped = groupModeSelect.value === 'grouped';
+  let html = '';
 
-  if (isGrouped) {
+  if (groupMode === 'grouped') {
     const groups = groupArticlesByDate(state.articles);
-    let html = '';
-
-    for (const iso of Object.keys(groups)) {
-      const dateFormatted = formatDate(iso, dateFormat);
-      const itemsHtml = groups[iso]
-        .map(item => {
-          const currentIndex = state.articles.indexOf(item);
-          return `
-            <div class="doc-article-line">
-              <div class="doc-article-content">
-                <a href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer" class="doc-link">[${escapeHtml(item.outlet)}]</a>
-                <span class="doc-title">– ${escapeHtml(item.title)}</span>
-              </div>
-              <button type="button" class="doc-remove-btn" onclick="removeArticle(${currentIndex})" title="Remove this article" tabindex="-1">✕</button>
-            </div>
-          `;
-        })
-        .join('');
-
+    groups.forEach(group => {
+      const dateLabel = group.dateKey === 'unknown' ? 'Recent' : formatDate(group.dateKey, dateFormat);
       html += `
         <div class="doc-group">
           <div class="doc-group-header">
-            <div class="doc-group-title">${escapeHtml(dateFormatted)}</div>
-            <button type="button" class="btn-copy-group" onclick="copyGroupBlock('${iso}')" title="Copy only this date block">
+            <span class="doc-group-title">${escapeHtml(dateLabel)}</span>
+            <button type="button" class="btn-copy-group" data-date="${group.dateKey}" title="Copy articles for this date">
               📋 Copy Date
             </button>
           </div>
-          <div class="doc-group-items">${itemsHtml}</div>
-        </div>
+          <div class="doc-group-items">
       `;
-    }
-    docContent.innerHTML = html;
-  } else {
-    docContent.innerHTML = state.articles
-      .map((item, index) => {
-        const dateFormatted = formatDate(item.pubDate, dateFormat);
-        return `
-          <div class="doc-item" data-index="${index}">
-            <div class="doc-date">${escapeHtml(dateFormatted)}</div>
-            <div class="doc-article-line">
-              <div class="doc-article-content">
-                <a href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer" class="doc-link">[${escapeHtml(item.outlet)}]</a>
-                <span class="doc-title">– ${escapeHtml(item.title)}</span>
-              </div>
-              <button type="button" class="doc-remove-btn" onclick="removeArticle(${index})" title="Remove this article" tabindex="-1">✕</button>
+
+      group.articles.forEach(art => {
+        html += `
+          <div class="doc-article-line">
+            <div class="doc-article-content">
+              <a href="${escapeHtml(art.url)}" class="doc-link" target="_blank" rel="noopener noreferrer">[${escapeHtml(art.outlet)}]</a> –
+              <span class="doc-title">${escapeHtml(art.title)}</span>
             </div>
+            <button type="button" class="doc-remove-btn" data-index="${art.originalIndex}" title="Remove this article">✕</button>
           </div>
         `;
-      })
-      .join('');
+      });
+
+      html += `</div></div>`;
+    });
+  } else {
+    state.articles.forEach((art, idx) => {
+      const iso = getIsoDate(art.pubDate);
+      const dateLabel = iso ? formatDate(iso, dateFormat) : 'Recent';
+      html += `
+        <div class="doc-item">
+          <div class="doc-date">${escapeHtml(dateLabel)}</div>
+          <div class="doc-article-line">
+            <div class="doc-article-content">
+              <a href="${escapeHtml(art.url)}" class="doc-link" target="_blank" rel="noopener noreferrer">[${escapeHtml(art.outlet)}]</a> –
+              <span class="doc-title">${escapeHtml(art.title)}</span>
+            </div>
+            <button type="button" class="doc-remove-btn" data-index="${idx}" title="Remove this article">✕</button>
+          </div>
+        </div>
+      `;
+    });
   }
 
+  docContent.innerHTML = html;
+  updateRawOutput();
+  attachPreviewEvents();
+}
+
+function escapeHtml(str) {
+  if (!str) return '';
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+// Attach remove and date copy handlers
+function attachPreviewEvents() {
+  document.querySelectorAll('.doc-remove-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      const idx = parseInt(e.currentTarget.dataset.index, 10);
+      if (!isNaN(idx) && idx >= 0 && idx < state.articles.length) {
+        state.articles.splice(idx, 1);
+        renderDocumentPreview();
+      }
+    });
+  });
+
+  document.querySelectorAll('.btn-copy-group').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      const dateKey = e.currentTarget.dataset.date;
+      await copyDateGroup(dateKey);
+    });
+  });
+}
+
+// Generate Markdown Text
+function getMarkdownText(filteredArticles = null) {
+  const articles = filteredArticles || state.articles;
+  if (!articles.length) return '';
+
+  const groupMode = groupModeSelect.value;
+  const dateFormat = dateFormatSelect.value;
+  let lines = [];
+
+  if (groupMode === 'grouped') {
+    const groups = groupArticlesByDate(articles);
+    groups.forEach(group => {
+      const dateLabel = group.dateKey === 'unknown' ? 'Recent' : formatDate(group.dateKey, dateFormat);
+      lines.push(`**${dateLabel}**`);
+      group.articles.forEach(art => {
+        lines.push(`[${art.outlet}](${art.url}) – ${art.title}`);
+      });
+      lines.push('');
+    });
+  } else {
+    articles.forEach(art => {
+      const iso = getIsoDate(art.pubDate);
+      const dateLabel = iso ? formatDate(iso, dateFormat) : 'Recent';
+      lines.push(`**${dateLabel}**`);
+      lines.push(`[${art.outlet}](${art.url}) – ${art.title}`);
+      lines.push('');
+    });
+  }
+
+  return lines.join('\n').trim();
+}
+
+// Generate Rich HTML for Word & Google Docs with active links and bold dates
+function getRichHtml(filteredArticles = null) {
+  const articles = filteredArticles || state.articles;
+  if (!articles.length) return '';
+
+  const groupMode = groupModeSelect.value;
+  const dateFormat = dateFormatSelect.value;
+  let html = '';
+
+  if (groupMode === 'grouped') {
+    const groups = groupArticlesByDate(articles);
+    groups.forEach(group => {
+      const dateLabel = group.dateKey === 'unknown' ? 'Recent' : formatDate(group.dateKey, dateFormat);
+      html += `<p><strong>${escapeHtml(dateLabel)}</strong></p>`;
+      group.articles.forEach(art => {
+        html += `<p><a href="${escapeHtml(art.url)}">[${escapeHtml(art.outlet)}]</a> – ${escapeHtml(art.title)}</p>`;
+      });
+      html += `<p></p>`;
+    });
+  } else {
+    articles.forEach(art => {
+      const iso = getIsoDate(art.pubDate);
+      const dateLabel = iso ? formatDate(iso, dateFormat) : 'Recent';
+      html += `<p><strong>${escapeHtml(dateLabel)}</strong><br><a href="${escapeHtml(art.url)}">[${escapeHtml(art.outlet)}]</a> – ${escapeHtml(art.title)}</p>`;
+    });
+  }
+
+  return html;
+}
+
+function updateRawOutput() {
   rawTextarea.value = getMarkdownText();
 }
 
-// Remove item from preview
-window.removeArticle = function(index) {
-  if (index >= 0 && index < state.articles.length) {
-    state.articles.splice(index, 1);
-    renderDocumentPreview();
-    showToast('Article removed');
-  }
-};
+// Copy single date group
+async function copyDateGroup(dateKey) {
+  const groupArticles = state.articles.filter(a => (getIsoDate(a.pubDate) || 'unknown') === dateKey);
+  if (!groupArticles.length) return;
 
-// Fetch articles for a specific query
-async function fetchArticlesForTopic(query, targetDate, regionCode) {
-  if (state.hasBackend) {
-    const [gl, hl] = regionCode.split(':');
-    const params = new URLSearchParams({
-      q: query,
-      fromDate: targetDate,
-      toDate: targetDate,
-      hl,
-      gl,
-      ceid: `${gl}:${hl}`
-    });
-    try {
-      const res = await fetch(`/api/search?${params}`);
-      if (res.ok) {
-        const data = await res.json();
-        if (data.items && data.items.length) {
-          return data.items;
-        }
-      }
-    } catch (e) {
-      console.warn('Backend query error, falling back:', e);
-    }
-  }
+  const richHtml = getRichHtml(groupArticles);
+  const plainText = getMarkdownText(groupArticles);
 
-  // Client-side: Query Bing News RSS (contains direct real publisher URLs)
   try {
-    const bingUrl = `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss`;
-    const proxyUrl = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(bingUrl)}`;
-    const res = await fetch(proxyUrl);
+    if (navigator.clipboard && window.ClipboardItem) {
+      const item = new ClipboardItem({
+        'text/html': new Blob([richHtml], { type: 'text/html' }),
+        'text/plain': new Blob([plainText], { type: 'text/plain' })
+      });
+      await navigator.clipboard.write([item]);
+    } else {
+      await navigator.clipboard.writeText(plainText);
+    }
+    showToast('Date block copied for Word/Docs!');
+  } catch {
+    await navigator.clipboard.writeText(plainText);
+    showToast('Date block copied!');
+  }
+}
+
+// Fetch articles for a single topic
+async function fetchArticlesForTopic(query, fromDate, toDate) {
+  // Query backend search endpoint with date range and max=100
+  const params = new URLSearchParams({
+    q: query,
+    max: '100'
+  });
+  if (fromDate) params.append('fromDate', fromDate);
+  if (toDate) params.append('toDate', toDate);
+
+  try {
+    const res = await fetch(`/api/search?${params}`);
     if (res.ok) {
       const data = await res.json();
-      if (data.status === 'ok' && Array.isArray(data.items) && data.items.length) {
-        return data.items.map(item => {
-          const directUrl = extractDirectUrl(item.link);
-          const { title, outlet } = cleanTitleAndOutlet(item.title, directUrl);
-          return {
-            title,
-            outlet,
-            url: directUrl,
-            pubDate: item.pubDate || targetDate
-          };
-        });
+      if (data.items && data.items.length) {
+        return data.items;
       }
     }
-  } catch (err) {
-    console.warn('Bing news search err:', err);
+  } catch (e) {
+    console.warn('Backend query error, trying fallback:', e);
   }
 
-  // Client-side fallback: Query Google News RSS via rss2json
+  // Client-side fallback via rss2json: Google News RSS
   try {
-    const googleQuery = query.trim();
-    const [gl, hl] = regionCode.split(':');
-    const googleRssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(googleQuery)}&hl=${hl}&gl=${gl}&ceid=${gl}:${hl}`;
+    let qString = query.trim();
+    if (fromDate) qString += ` after:${fromDate}`;
+    if (toDate) qString += ` before:${toDate}`;
+
+    const googleRssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(qString)}`;
     const proxyUrl = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(googleRssUrl)}`;
     const res = await fetch(proxyUrl);
     if (res.ok) {
@@ -443,19 +416,19 @@ async function fetchArticlesForTopic(query, targetDate, regionCode) {
             title,
             outlet,
             url: item.link,
-            pubDate: item.pubDate || targetDate
+            pubDate: item.pubDate || ''
           };
         });
       }
     }
   } catch (err) {
-    console.warn('Google news search err:', err);
+    console.warn('Client-side RSS fallback error:', err);
   }
 
   return [];
 }
 
-// Search form handler
+// Search form submit
 async function handleSearch(e) {
   if (e) e.preventDefault();
   if (state.isSearching) return;
@@ -466,26 +439,17 @@ async function handleSearch(e) {
     .filter(s => s.length > 0);
 
   if (!rawQueries.length) {
-    alert('Please enter at least one topic.');
+    alert('Please enter at least one search topic.');
     return;
   }
 
-  const targetDate = targetDateInput.value;
-  if (!targetDate) {
-    alert('Please choose a date.');
-    return;
-  }
-
-  // Date filter mode: 'exact' vs 'recent'
-  const filterModeInput = document.querySelector('input[name="dateFilterMode"]:checked');
-  const isExactDate = filterModeInput && filterModeInput.value === 'exact';
-
-  const region = regionSelect.value;
+  const fromDate = fromDateInput.value;
+  const toDate = toDateInput.value;
 
   state.isSearching = true;
   searchSubmitBtn.disabled = true;
   searchLoader.classList.remove('hidden');
-  loaderText.textContent = `Searching articles for ${targetDate}...`;
+  loaderText.textContent = 'Searching articles across all sources...';
 
   let allArticles = [];
   const seenUrls = new Set();
@@ -495,7 +459,7 @@ async function handleSearch(e) {
     for (let i = 0; i < rawQueries.length; i++) {
       const q = rawQueries[i];
       loaderText.textContent = `Searching "${q}" (${i + 1}/${rawQueries.length})...`;
-      const results = await fetchArticlesForTopic(q, targetDate, region);
+      const results = await fetchArticlesForTopic(q, fromDate, toDate);
 
       for (const item of results) {
         const normTitle = item.title.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -507,33 +471,21 @@ async function handleSearch(e) {
       }
     }
 
-    // STRICT CHRONOLOGICAL SORTING: Newest publication date first!
+    // STRICT REVERSE CHRONOLOGICAL SORTING: Newest publication first!
     allArticles.sort((a, b) => {
       const timeA = new Date(a.pubDate).getTime() || 0;
       const timeB = new Date(b.pubDate).getTime() || 0;
       return timeB - timeA;
     });
 
-    // If 'exact' date mode selected, filter strictly for target date
-    if (isExactDate) {
+    // Client-side date bounds check if dates were selected
+    if (fromDate || toDate) {
       allArticles = allArticles.filter(item => {
         const iso = getIsoDate(item.pubDate);
-        return iso === targetDate;
-      });
-
-      if (!allArticles.length) {
-        emptyState.innerHTML = `
-          <p>No articles found published specifically on <strong>${targetDate}</strong>.<br>
-          <span style="color: var(--blue-link); cursor: pointer; text-decoration: underline;" onclick="document.querySelector('input[value=recent]').checked=true; handleSearch();">
-            Switch to "Recent up to this date"
-          </span> to view recent publications.</p>
-        `;
-      }
-    } else {
-      // Filter out future dates if any, keep everything up to target date
-      allArticles = allArticles.filter(item => {
-        const iso = getIsoDate(item.pubDate);
-        return !iso || iso <= targetDate;
+        if (!iso) return true; // keep if date cannot be determined
+        if (fromDate && iso < fromDate) return false;
+        if (toDate && iso > toDate) return false;
+        return true;
       });
     }
 
@@ -542,7 +494,7 @@ async function handleSearch(e) {
     showToast(`Found ${allArticles.length} articles!`);
 
   } catch (err) {
-    alert(`Error: ${err.message}`);
+    alert(`Search error: ${err.message}`);
   } finally {
     state.isSearching = false;
     searchSubmitBtn.disabled = false;
@@ -570,15 +522,15 @@ async function copyForDocs() {
     } else {
       await navigator.clipboard.writeText(plainText);
     }
-    showToast('Copied with active hyperlinks for Word/Docs! ✅');
+    showToast('Copied with active hyperlinks for Word/Docs! 📋');
   } catch {
     try {
       await navigator.clipboard.writeText(plainText);
-      showToast('Copied text! ✅');
+      showToast('Copied text! 📋');
     } catch {
       rawTextarea.select();
       document.execCommand('copy');
-      showToast('Copied! ✅');
+      showToast('Copied! 📋');
     }
   }
 }
@@ -592,11 +544,11 @@ async function copyAsMarkdown() {
   const text = getMarkdownText();
   try {
     await navigator.clipboard.writeText(text);
-    showToast('Markdown copied! ✅');
+    showToast('Markdown copied! 📋');
   } catch {
     rawTextarea.select();
     document.execCommand('copy');
-    showToast('Markdown copied! ✅');
+    showToast('Markdown copied! 📋');
   }
 }
 
@@ -610,7 +562,7 @@ function showToast(msg) {
   }, 2200);
 }
 
-// Event Listeners
+// Setup Event Listeners
 function setupEvents() {
   searchForm.addEventListener('submit', handleSearch);
   copyRichBtn.addEventListener('click', copyForDocs);
@@ -625,16 +577,19 @@ function setupEvents() {
     applyTheme(current === 'dark' ? 'light' : 'dark');
   });
 
-  // Quick Date Buttons
-  btnToday.addEventListener('click', () => {
-    const now = new Date();
-    targetDateInput.value = now.toISOString().split('T')[0];
+  // Date Preset Chips
+  presetChips.forEach(chip => {
+    chip.addEventListener('click', () => {
+      applyPreset(chip.dataset.preset);
+    });
   });
 
-  btnYesterday.addEventListener('click', () => {
-    const d = new Date();
-    d.setDate(d.getDate() - 1);
-    targetDateInput.value = d.toISOString().split('T')[0];
+  // When user manually picks dates, clear preset chip active highlight
+  fromDateInput.addEventListener('change', () => {
+    presetChips.forEach(c => c.classList.remove('active'));
+  });
+  toDateInput.addEventListener('change', () => {
+    presetChips.forEach(c => c.classList.remove('active'));
   });
 
   // Toggle raw text view
@@ -647,6 +602,5 @@ function setupEvents() {
 
 // Boot
 initTheme();
-initDefaultDate();
 setupEvents();
 detectBackend();

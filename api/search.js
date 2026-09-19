@@ -1,6 +1,14 @@
 const { GoogleDecoder } = require('google-news-url-decoder');
 const decoder = new GoogleDecoder();
 
+async function decodeWithTimeout(url, ms = 2000) {
+  if (!url || !url.includes('news.google.com')) return url;
+  return Promise.race([
+    decoder.decode(url).then(r => (r && r.status && r.decoded_url) ? r.decoded_url : url).catch(() => url),
+    new Promise(resolve => setTimeout(() => resolve(url), ms))
+  ]);
+}
+
 module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
@@ -9,54 +17,85 @@ module.exports = async (req, res) => {
   }
 
   try {
-    const { q, fromDate, toDate, hl = 'en-GB', gl = 'GB', ceid = 'GB:en', max = 20 } = req.query;
+    const { q, fromDate, toDate, max = 100 } = req.query;
     if (!q) return res.status(400).json({ error: 'Query is required' });
 
-    let fullQuery = q;
-    if (fromDate) fullQuery += ` after:${fromDate}`;
-    if (toDate) fullQuery += ` before:${toDate}`;
+    let fullQuery = q.trim();
+    if (fromDate) fullQuery += ' after:' + fromDate;
+    if (toDate) fullQuery += ' before:' + toDate;
 
-    const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(fullQuery)}&hl=${hl}&gl=${gl}&ceid=${ceid}`;
-    const rssRes = await fetch(rssUrl);
-    const xml = await rssRes.text();
+    const limit = Math.min(parseInt(max, 10) || 100, 150);
 
-    const itemMatches = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, parseInt(max, 10) || 20);
-    const results = [];
+    const endpoints = [
+      'https://news.google.com/rss/search?q=' + encodeURIComponent(fullQuery),
+      'https://news.google.com/rss/search?q=' + encodeURIComponent(fullQuery) + '&hl=en-GB&gl=GB&ceid=GB:en'
+    ];
 
-    for (const match of itemMatches) {
-      const content = match[1];
-      const rawTitle = (content.match(/<title>(.*?)<\/title>/) || [])[1] || '';
-      const link = (content.match(/<link>(.*?)<\/link>/) || [])[1] || '';
-      const pubDate = (content.match(/<pubDate>(.*?)<\/pubDate>/) || [])[1] || '';
-      const sourceMatch = content.match(/<source[^>]*>(.*?)<\/source>/);
-      let sourceName = sourceMatch ? sourceMatch[1] : '';
-
-      let title = rawTitle;
-      const lastDash = title.lastIndexOf(' - ');
-      if (lastDash > -1) {
-        if (!sourceName) sourceName = title.substring(lastDash + 3).trim();
-        title = title.substring(0, lastDash).trim();
-      }
-
-      let directUrl = link;
-      try {
-        const decoded = await decoder.decode(link);
-        if (decoded && decoded.status && decoded.decoded_url) {
-          directUrl = decoded.decoded_url;
+    const responses = await Promise.allSettled(
+      endpoints.map(u => fetch(u, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36'
         }
-      } catch (e) {
-        // keep redirect link
-      }
+      }).then(r => r.text()))
+    );
 
-      results.push({
-        title,
-        outlet: sourceName || 'News Source',
-        url: directUrl,
-        pubDate
+    const rawItems = [];
+    const seenLinks = new Set();
+    const seenTitles = new Set();
+
+    for (const p of responses) {
+      if (p.status !== 'fulfilled') continue;
+      const xml = p.value;
+      const matches = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)];
+      for (const m of matches) {
+        const content = m[1];
+        const rawTitle = (content.match(/<title>(.*?)<\/title>/) || [])[1] || '';
+        const link = (content.match(/<link>(.*?)<\/link>/) || [])[1] || '';
+        const pubDate = (content.match(/<pubDate>(.*?)<\/pubDate>/) || [])[1] || '';
+        const sourceMatch = content.match(/<source[^>]*>(.*?)<\/source>/);
+        let sourceName = sourceMatch ? sourceMatch[1] : '';
+
+        let title = rawTitle.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+        const lastDash = title.lastIndexOf(' - ');
+        if (lastDash > -1) {
+          if (!sourceName) sourceName = title.substring(lastDash + 3).trim();
+          title = title.substring(0, lastDash).trim();
+        }
+
+        const normTitle = title.toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (link && !seenLinks.has(link) && !seenTitles.has(normTitle)) {
+          seenLinks.add(link);
+          seenTitles.add(normTitle);
+          rawItems.push({
+            title,
+            outlet: sourceName || 'News Source',
+            rawUrl: link,
+            pubDate
+          });
+          if (rawItems.length >= limit) break;
+        }
+      }
+      if (rawItems.length >= limit) break;
+    }
+
+    const chunkSize = 10;
+    const finalItems = [];
+    for (let i = 0; i < rawItems.length; i += chunkSize) {
+      const chunk = rawItems.slice(i, i + chunkSize);
+      const decodedUrls = await Promise.all(
+        chunk.map(item => decodeWithTimeout(item.rawUrl, 2000))
+      );
+      chunk.forEach((item, idx) => {
+        finalItems.push({
+          title: item.title,
+          outlet: item.outlet,
+          url: decodedUrls[idx] || item.rawUrl,
+          pubDate: item.pubDate
+        });
       });
     }
 
-    res.json({ status: 'ok', items: results });
+    res.json({ status: 'ok', total: finalItems.length, items: finalItems });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
