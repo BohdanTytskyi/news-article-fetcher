@@ -5,7 +5,7 @@ async function decodeFast(url) {
   if (!url || !url.includes('news.google.com')) return url;
   return Promise.race([
     decoder.decode(url).then(r => (r && r.status && r.decoded_url) ? r.decoded_url : url).catch(() => url),
-    new Promise(resolve => setTimeout(() => resolve(url), 800))
+    new Promise(resolve => setTimeout(() => resolve(url), 600))
   ]);
 }
 
@@ -23,51 +23,90 @@ function getNextDay(dateStr) {
     if (parts.length === 3) {
       const d = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
       d.setDate(d.getDate() + 1);
-      const y = d.getFullYear();
-      const m = String(d.getMonth() + 1).padStart(2, '0');
-      const day = String(d.getDate()).padStart(2, '0');
-      return y + '-' + m + '-' + day;
+      return formatDateToIso(d);
     }
   } catch {}
   return dateStr;
 }
 
+// Generate day-by-day chunks so no articles are lost to Google's 100-result cap
 function generateDateChunks(fromDate, toDate) {
   const now = new Date();
   const todayIso = formatDateToIso(now);
-  const twoDaysAgo = new Date();
-  twoDaysAgo.setDate(twoDaysAgo.getDate() - 2);
-  const twoDaysAgoIso = formatDateToIso(twoDaysAgo);
-
   const chunks = [];
-  chunks.push({ after: twoDaysAgoIso, before: '' });
 
   if (fromDate) {
     const start = new Date(fromDate + 'T00:00:00');
-    const end = toDate ? new Date(toDate + 'T00:00:00') : now;
+    const effectiveTo = toDate && toDate <= todayIso ? toDate : todayIso;
+    const end = new Date(effectiveTo + 'T00:00:00');
     const diffDays = Math.max(1, Math.round((end - start) / (1000 * 60 * 60 * 24)));
 
-    let step = 7;
-    if (diffDays <= 7) step = 7;
-    else if (diffDays <= 45) step = 10;
-    else step = 30;
+    // For ranges up to 45 days (e.g. 7 days, 30 days): SEARCH EVERY SINGLE DAY INDIVIDUALLY!
+    if (diffDays <= 45) {
+      let cur = new Date(start);
+      while (cur <= end) {
+        const curIso = formatDateToIso(cur);
+        if (curIso === todayIso) {
+          // Today: after today with NO before so real-time articles are captured
+          chunks.push({ after: curIso, before: '' });
+        } else {
+          chunks.push({ after: curIso, before: getNextDay(curIso) });
+        }
+        cur.setDate(cur.getDate() + 1);
+      }
+    } else {
+      // For longer ranges (e.g. This Year):
+      const recentCutoff = new Date(end);
+      recentCutoff.setDate(recentCutoff.getDate() - 14);
 
-    let cur = new Date(start);
-    while (cur < end) {
-      const s = formatDateToIso(cur);
-      cur.setDate(cur.getDate() + step);
-      const isLast = cur >= end;
-      const e = isLast ? (toDate >= todayIso ? '' : getNextDay(toDate)) : formatDateToIso(cur);
-      chunks.push({ after: s, before: e });
+      // Prior to last 14 days: 7-day chunks
+      let cur = new Date(start);
+      while (cur < recentCutoff) {
+        const s = formatDateToIso(cur);
+        cur.setDate(cur.getDate() + 7);
+        const nextEnd = cur < recentCutoff ? formatDateToIso(cur) : formatDateToIso(recentCutoff);
+        chunks.push({ after: s, before: nextEnd });
+      }
+
+      // Recent 14 days: day-by-day
+      let recCur = cur >= start ? cur : new Date(start);
+      while (recCur <= end) {
+        const curIso = formatDateToIso(recCur);
+        if (curIso === todayIso) {
+          chunks.push({ after: curIso, before: '' });
+        } else {
+          chunks.push({ after: curIso, before: getNextDay(curIso) });
+        }
+        recCur.setDate(recCur.getDate() + 1);
+      }
     }
   } else {
-    const d30 = new Date(); d30.setDate(d30.getDate() - 30);
-    const d180 = new Date(); d180.setDate(d180.getDate() - 180);
-    const d365 = new Date(); d365.setDate(d365.getDate() - 365);
-    chunks.push({ after: formatDateToIso(d30), before: twoDaysAgoIso });
-    chunks.push({ after: formatDateToIso(d180), before: formatDateToIso(d30) });
-    chunks.push({ after: formatDateToIso(d365), before: formatDateToIso(d180) });
-    chunks.push({ after: '', before: formatDateToIso(d365) });
+    // All Time (no fromDate):
+    // 1. Last 14 days: day-by-day
+    for (let i = 0; i < 14; i++) {
+      const d = new Date(); d.setDate(d.getDate() - i);
+      const dIso = formatDateToIso(d);
+      if (i === 0) {
+        chunks.push({ after: dIso, before: '' });
+      } else {
+        chunks.push({ after: dIso, before: getNextDay(dIso) });
+      }
+    }
+    // 2. 15 to 90 days: 7-day chunks
+    for (let i = 14; i < 90; i += 7) {
+      const dEnd = new Date(); dEnd.setDate(dEnd.getDate() - i);
+      const dStart = new Date(); dStart.setDate(dStart.getDate() - (i + 7));
+      chunks.push({ after: formatDateToIso(dStart), before: formatDateToIso(dEnd) });
+    }
+    // 3. 90 to 365 days: 30-day chunks
+    for (let i = 90; i < 365; i += 30) {
+      const dEnd = new Date(); dEnd.setDate(dEnd.getDate() - i);
+      const dStart = new Date(); dStart.setDate(dStart.getDate() - (i + 30));
+      chunks.push({ after: formatDateToIso(dStart), before: formatDateToIso(dEnd) });
+    }
+    // 4. Over a year ago
+    const oneYearAgo = new Date(); oneYearAgo.setDate(oneYearAgo.getDate() - 365);
+    chunks.push({ after: '', before: formatDateToIso(oneYearAgo) });
   }
 
   return chunks;
@@ -83,12 +122,6 @@ function expandQuery(q) {
     variations.add(clean);
   }
 
-  const parts = raw.split(/\band\b/i).map(s => s.trim()).filter(Boolean);
-  if (parts.length >= 3) {
-    variations.add((parts[0] + ' ' + parts[1]).trim());
-    variations.add((parts[1] + ' ' + parts[2]).trim());
-  }
-
   const current = Array.from(variations);
   for (const item of current) {
     if (item.toLowerCase().includes('centres')) {
@@ -101,23 +134,16 @@ function expandQuery(q) {
   return Array.from(variations);
 }
 
-module.exports = async (req, res) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
-  if (req.method === 'OPTIONS') {
-    return res.status(200).end();
-  }
-
+async function handleSearch(req, res) {
   try {
-    const { q, fromDate, toDate, max = 500 } = req.query;
+    const { q, fromDate, toDate, max = 1500 } = req.query;
     if (!q) return res.status(400).json({ error: 'Query is required' });
 
     const queryVariations = expandQuery(q);
     const chunks = generateDateChunks(fromDate, toDate);
-    const limit = Math.min(parseInt(max, 10) || 500, 1000);
+    const limit = Math.min(parseInt(max, 10) || 1500, 3000);
 
     const endpoints = [];
-
     for (const qVar of queryVariations) {
       for (const ch of chunks) {
         let fq = qVar;
@@ -125,7 +151,6 @@ module.exports = async (req, res) => {
         if (ch.before) fq += ' before:' + ch.before;
 
         endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(fq));
-        endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(fq) + '&hl=en-GB&gl=GB&ceid=GB:en');
       }
     }
 
@@ -134,7 +159,7 @@ module.exports = async (req, res) => {
     const responses = await Promise.allSettled(
       uniqueEndpoints.map(u => fetch(u, {
         headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36'
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
         }
       }).then(r => r.text()))
     );
@@ -185,8 +210,8 @@ module.exports = async (req, res) => {
     });
 
     const startTime = Date.now();
-    const MAX_DECODE_MS = 6500;
-    const chunkSize = 30;
+    const MAX_DECODE_MS = 6000;
+    const chunkSize = 40;
     const finalItems = [];
 
     for (let i = 0; i < rawItems.length; i += chunkSize) {
@@ -221,4 +246,7 @@ module.exports = async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
-};
+}
+
+
+module.exports = handleSearch;
