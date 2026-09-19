@@ -416,6 +416,20 @@ async function fetchArticlesForTopic(query, fromDate, toDate) {
     console.warn('Backend query error, trying fallback:', e);
   }
 
+  // Cloud API fallback if local backend is rate-limited or returns 0 items
+  try {
+    const cloudUrl = `https://news-article-fetcher-omega.vercel.app/api/search?${params}`;
+    const resCloud = await fetch(cloudUrl, { signal: AbortSignal.timeout(10000) });
+    if (resCloud.ok) {
+      const dataCloud = await resCloud.json();
+      if (dataCloud.items && dataCloud.items.length) {
+        return dataCloud.items;
+      }
+    }
+  } catch (e) {
+    console.warn('Cloud API fallback error:', e);
+  }
+
   // Client-side fallback via rss2json: Google News RSS
   try {
     let qString = query.trim();
