@@ -1,3 +1,24 @@
+
+function updateModeDisplay() {
+  const fastModeToggle = document.getElementById('fastModeToggle');
+  const modeTitle = document.getElementById('modeTitle');
+  const modeBadge = document.getElementById('modeBadge');
+  const modeDesc = document.getElementById('modeDesc');
+  const searchSubmitBtn = document.getElementById('searchSubmitBtn');
+  const btnText = searchSubmitBtn ? searchSubmitBtn.querySelector('.btn-text') : null;
+
+  if (fastModeToggle && fastModeToggle.checked) {
+    if (modeTitle) modeTitle.textContent = '⚡ Fast Mode';
+    if (modeBadge) modeBadge.textContent = 'Max 100';
+    if (modeDesc) modeDesc.textContent = 'Direct search, top 100 articles (~1-2 sec)';
+    if (btnText) btnText.textContent = '⚡ Fast Search (Max 100)';
+  } else {
+    if (modeTitle) modeTitle.textContent = '🔍 Deep Search';
+    if (modeBadge) modeBadge.textContent = 'All Dates';
+    if (modeDesc) modeDesc.textContent = 'Day-by-day collection (up to 1500 articles)';
+    if (btnText) btnText.textContent = 'Search Articles (Deep)';
+  }
+}
 // State
 let state = {
   articles: [],
@@ -53,6 +74,16 @@ function applyTheme(theme) {
 
 // Restore saved settings & search topics across browser sessions
 function initSavedSettings() {
+  const savedFast = localStorage.getItem('article_collector_fast_mode');
+  const fastToggle = document.getElementById('fastModeToggle');
+  if (fastToggle) {
+    fastToggle.checked = savedFast === 'true';
+    updateModeDisplay();
+    fastToggle.addEventListener('change', () => {
+      localStorage.setItem('article_collector_fast_mode', fastToggle.checked);
+      updateModeDisplay();
+    });
+  }
   const savedTopics = localStorage.getItem('article_collector_topics');
   if (savedTopics !== null && savedTopics.trim().length > 0) {
     searchQueriesInput.value = savedTopics;
@@ -396,11 +427,13 @@ async function copyDateGroup(dateKey) {
 
 // Fetch articles for a single topic
 async function fetchArticlesForTopic(query, fromDate, toDate) {
+  const isFast = document.getElementById('fastModeToggle')?.checked || false;
   // Query backend search endpoint with date range and max=100
   const params = new URLSearchParams({
     q: query,
-    max: '1500'
+    max: isFast ? '100' : '1500'
   });
+  if (isFast) params.append('fast', '1');
   if (fromDate) params.append('fromDate', fromDate);
   if (toDate) params.append('toDate', toDate);
 
@@ -493,7 +526,10 @@ async function handleSearch(e) {
   try {
     for (let i = 0; i < rawQueries.length; i++) {
       const q = rawQueries[i];
-      loaderText.textContent = `Searching "${q}" (${i + 1}/${rawQueries.length})...`;
+      const isFastMode = document.getElementById('fastModeToggle')?.checked || false;
+      loaderText.textContent = isFastMode
+        ? `⚡ Fast searching "${q}" directly (${i + 1}/${rawQueries.length})...`
+        : `🔍 Searching "${q}" across all dates (${i + 1}/${rawQueries.length})...`;
       const results = await fetchArticlesForTopic(q, fromDate, toDate);
 
       for (const item of results) {

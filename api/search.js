@@ -30,7 +30,6 @@ function getNextDay(dateStr) {
   return dateStr;
 }
 
-// Day-by-day query generation preserving today and past days identically across 7d and 30d
 function generateDateChunks(fromDate, toDate) {
   const now = new Date();
   const todayIso = formatDateToIso(now);
@@ -39,8 +38,6 @@ function generateDateChunks(fromDate, toDate) {
   const twoDaysAgoIso = formatDateToIso(twoDaysAgo);
 
   const chunks = [];
-  // 1. LIVE SLICE: ALWAYS include last 48h (after:twoDaysAgo with NO before) so today's news is 100% captured
-  // This is identical whether searching 7 days, 30 days, or All Time!
   chunks.push({ after: twoDaysAgoIso, before: '' });
 
   if (fromDate) {
@@ -106,7 +103,6 @@ function expandQuery(q) {
   const variations = new Set();
   variations.add(clean || raw);
 
-  // Preserve all terms, only add spelling variants (centres <-> centers)
   if (clean.toLowerCase().includes('centres')) {
     variations.add(clean.replace(/centres/gi, 'centers'));
   } else if (clean.toLowerCase().includes('centers')) {
@@ -117,13 +113,14 @@ function expandQuery(q) {
 }
 
 // Fallback to Vercel cloud if local residential IP is rate-limited (503)
-async function fallbackToCloud(q, fromDate, toDate, max) {
+async function fallbackToCloud(q, fromDate, toDate, max, isFast) {
   try {
     const params = new URLSearchParams({ q, max: String(max || 1500) });
     if (fromDate) params.append('fromDate', fromDate);
     if (toDate) params.append('toDate', toDate);
+    if (isFast) params.append('fast', '1');
 
-    console.log(`[Cloud Fallback] Fetching "${q}" via cloud runner...`);
+    console.log(`[Cloud Fallback] Fetching "${q}" via cloud runner (fast=${isFast})...`);
     const res = await fetch(`${VERCEL_FALLBACK_URL}?${params.toString()}`, {
       headers: { 'User-Agent': 'Mozilla/5.0' },
       signal: AbortSignal.timeout(25000)
@@ -143,21 +140,36 @@ async function fallbackToCloud(q, fromDate, toDate, max) {
 
 async function handleSearch(req, res) {
   try {
-    const { q, fromDate, toDate, max = 1500 } = req.query;
+    const { q, fromDate, toDate, max = 1500, fast } = req.query;
     if (!q) return res.status(400).json({ error: 'Query is required' });
 
-    const queryVariations = expandQuery(q);
-    const chunks = generateDateChunks(fromDate, toDate);
-    const limit = Math.min(parseInt(max, 10) || 1500, 3000);
+    const isFast = fast === '1' || fast === 'true' || fast === 'on';
+    const limit = isFast ? Math.min(parseInt(max, 10) || 100, 100) : Math.min(parseInt(max, 10) || 1500, 3000);
 
     const endpoints = [];
-    for (const qVar of queryVariations) {
-      for (const ch of chunks) {
+
+    if (isFast) {
+      // FAST MODE: Direct query without date chunking (instant ~1-2s, up to 100 items)
+      const queryVariations = expandQuery(q);
+      for (const qVar of queryVariations) {
         let fq = qVar;
-        if (ch.after) fq += ' after:' + ch.after;
-        if (ch.before) fq += ' before:' + ch.before;
+        if (fromDate) fq += ' after:' + fromDate;
+        if (toDate) fq += ' before:' + getNextDay(toDate);
 
         endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(fq) + '&hl=en-GB&gl=GB&ceid=GB:en');
+      }
+    } else {
+      // DEEP MODE: Day-by-day thorough collection across the date range
+      const queryVariations = expandQuery(q);
+      const chunks = generateDateChunks(fromDate, toDate);
+      for (const qVar of queryVariations) {
+        for (const ch of chunks) {
+          let fq = qVar;
+          if (ch.after) fq += ' after:' + ch.after;
+          if (ch.before) fq += ' before:' + ch.before;
+
+          endpoints.push('https://news.google.com/rss/search?q=' + encodeURIComponent(fq) + '&hl=en-GB&gl=GB&ceid=GB:en');
+        }
       }
     }
 
@@ -168,7 +180,7 @@ async function handleSearch(req, res) {
         headers: {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
         },
-        signal: AbortSignal.timeout(4000)
+        signal: AbortSignal.timeout(isFast ? 3000 : 4000)
       }).then(async r => {
         if (r.status === 503 || r.status === 429) {
           throw new Error('RATE_LIMITED_' + r.status);
@@ -192,9 +204,9 @@ async function handleSearch(req, res) {
       }
     }
 
-    if (rateLimitedCount > 2 || (successfulTexts.length === 0 && uniqueEndpoints.length > 0)) {
+    if (rateLimitedCount > 1 || (successfulTexts.length === 0 && uniqueEndpoints.length > 0)) {
       console.warn(`[Rate Limit Detected] Google returned 503 to local IP. Switching to cloud runner...`);
-      const cloudResult = await fallbackToCloud(q, fromDate, toDate, max);
+      const cloudResult = await fallbackToCloud(q, fromDate, toDate, max, isFast);
       if (cloudResult && cloudResult.items) {
         return res.json(cloudResult);
       }
@@ -237,8 +249,8 @@ async function handleSearch(req, res) {
       if (rawItems.length >= limit) break;
     }
 
-    if ((rawItems.length < 5 && rateLimitedCount > 0) || rawItems.length === 0) {
-      const cloudResult = await fallbackToCloud(q, fromDate, toDate, max);
+    if ((rawItems.length < 3 && rateLimitedCount > 0) || rawItems.length === 0) {
+      const cloudResult = await fallbackToCloud(q, fromDate, toDate, max, isFast);
       if (cloudResult && cloudResult.items && cloudResult.items.length > rawItems.length) {
         return res.json(cloudResult);
       }
@@ -251,7 +263,7 @@ async function handleSearch(req, res) {
     });
 
     const startTime = Date.now();
-    const MAX_DECODE_MS = 2500;
+    const MAX_DECODE_MS = isFast ? 1500 : 2500;
     const chunkSize = 40;
     const finalItems = [];
 
@@ -259,7 +271,7 @@ async function handleSearch(req, res) {
       const chunk = rawItems.slice(i, i + chunkSize);
       const timeLeft = MAX_DECODE_MS - (Date.now() - startTime);
 
-      if (timeLeft > 500) {
+      if (timeLeft > 400) {
         const decodedUrls = await Promise.all(
           chunk.map(item => decodeFast(item.rawUrl))
         );
@@ -283,7 +295,7 @@ async function handleSearch(req, res) {
       }
     }
 
-    res.json({ status: 'ok', total: finalItems.length, items: finalItems });
+    res.json({ status: 'ok', total: finalItems.length, items: finalItems, mode: isFast ? 'fast' : 'deep' });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
