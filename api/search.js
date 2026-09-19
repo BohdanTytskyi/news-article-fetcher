@@ -25,6 +25,44 @@ function getNextDay(dateStr) {
   return dateStr;
 }
 
+function isTodayOrFuture(dateStr) {
+  if (!dateStr) return true;
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  const todayStr = y + '-' + m + '-' + d;
+  return dateStr >= todayStr;
+}
+
+function expandQuery(q) {
+  const variations = new Set();
+  const raw = q.trim();
+  variations.add(raw);
+
+  const clean = raw.replace(/\b(and|the|or|in|of|for)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  if (clean && clean.toLowerCase() !== raw.toLowerCase()) {
+    variations.add(clean);
+  }
+
+  const parts = raw.split(/\band\b/i).map(s => s.trim()).filter(Boolean);
+  if (parts.length >= 3) {
+    variations.add((parts[0] + ' ' + parts[1]).trim());
+    variations.add((parts[1] + ' ' + parts[2]).trim());
+  }
+
+  const current = Array.from(variations);
+  for (const item of current) {
+    if (item.toLowerCase().includes('centres')) {
+      variations.add(item.replace(/centres/gi, 'centers'));
+    } else if (item.toLowerCase().includes('centers')) {
+      variations.add(item.replace(/centers/gi, 'centres'));
+    }
+  }
+
+  return Array.from(variations);
+}
+
 module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
@@ -36,25 +74,13 @@ module.exports = async (req, res) => {
     const { q, fromDate, toDate, max = 150 } = req.query;
     if (!q) return res.status(400).json({ error: 'Query is required' });
 
-    const queryVariations = new Set();
-    queryVariations.add(q.trim());
+    const queryVariations = expandQuery(q);
+    const limit = Math.min(parseInt(max, 10) || 150, 250);
 
-    const cleanQ = q.replace(/\b(and|the|or)\b/gi, ' ').replace(/\s+/g, ' ').trim();
-    if (cleanQ && cleanQ.toLowerCase() !== q.trim().toLowerCase()) {
-      queryVariations.add(cleanQ);
-    }
-
-    if (cleanQ.toLowerCase().includes('centres')) {
-      queryVariations.add(cleanQ.replace(/centres/gi, 'centers'));
-    } else if (cleanQ.toLowerCase().includes('centers')) {
-      queryVariations.add(cleanQ.replace(/centers/gi, 'centres'));
-    }
-
-    const limit = Math.min(parseInt(max, 10) || 150, 200);
+    const isPastArchive = toDate && !isTodayOrFuture(toDate);
+    const googleBeforeDate = isPastArchive ? getNextDay(toDate) : '';
 
     const endpoints = [];
-    const googleBeforeDate = toDate ? getNextDay(toDate) : '';
-
     for (const qVar of queryVariations) {
       let fullQuery = qVar;
       if (fromDate) fullQuery += ' after:' + fromDate;
@@ -110,6 +136,12 @@ module.exports = async (req, res) => {
       }
       if (rawItems.length >= limit) break;
     }
+
+    rawItems.sort((a, b) => {
+      const tA = new Date(a.pubDate).getTime() || 0;
+      const tB = new Date(b.pubDate).getTime() || 0;
+      return tB - tA;
+    });
 
     const chunkSize = 10;
     const finalItems = [];

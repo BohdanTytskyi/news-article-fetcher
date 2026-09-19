@@ -399,7 +399,7 @@ async function fetchArticlesForTopic(query, fromDate, toDate) {
   // Query backend search endpoint with date range and max=100
   const params = new URLSearchParams({
     q: query,
-    max: '100'
+    max: '150'
   });
   if (fromDate) params.append('fromDate', fromDate);
   if (toDate) params.append('toDate', toDate);
@@ -501,11 +501,14 @@ async function handleSearch(e) {
 
     // Client-side date bounds check if dates were selected
     if (fromDate || toDate) {
+      const todayIso = formatDateToIso(new Date());
+      const isPastArchive = toDate && toDate < todayIso;
+
       allArticles = allArticles.filter(item => {
         const iso = getIsoDate(item.pubDate);
         if (!iso) return true; // keep if date cannot be determined
         if (fromDate && iso < fromDate) return false;
-        if (toDate && iso > toDate) return false;
+        if (isPastArchive && iso > toDate) return false;
         return true;
       });
     }

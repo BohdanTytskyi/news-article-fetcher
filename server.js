@@ -21,8 +21,6 @@ async function decodeWithTimeout(url, ms = 2000) {
   ]);
 }
 
-// Google News 'before:YYYY-MM-DD' operator is strictly exclusive (00:00:00).
-// To make the end date inclusive of all articles published on that day, add 1 day.
 function getNextDay(dateStr) {
   if (!dateStr) return '';
   try {
@@ -39,30 +37,59 @@ function getNextDay(dateStr) {
   return dateStr;
 }
 
+function isTodayOrFuture(dateStr) {
+  if (!dateStr) return true;
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  const todayStr = y + '-' + m + '-' + d;
+  return dateStr >= todayStr;
+}
+
+function expandQuery(q) {
+  const variations = new Set();
+  const raw = q.trim();
+  variations.add(raw);
+
+  const clean = raw.replace(/\b(and|the|or|in|of|for)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  if (clean && clean.toLowerCase() !== raw.toLowerCase()) {
+    variations.add(clean);
+  }
+
+  // If query had multiple phrases separated by 'and', extract core 2-term sub-phrases
+  const parts = raw.split(/\band\b/i).map(s => s.trim()).filter(Boolean);
+  if (parts.length >= 3) {
+    variations.add((parts[0] + ' ' + parts[1]).trim());
+    variations.add((parts[1] + ' ' + parts[2]).trim());
+  }
+
+  // UK / US spelling variations
+  const current = Array.from(variations);
+  for (const item of current) {
+    if (item.toLowerCase().includes('centres')) {
+      variations.add(item.replace(/centres/gi, 'centers'));
+    } else if (item.toLowerCase().includes('centers')) {
+      variations.add(item.replace(/centers/gi, 'centres'));
+    }
+  }
+
+  return Array.from(variations);
+}
+
 app.get('/api/search', async (req, res) => {
   try {
     const { q, fromDate, toDate, max = 150 } = req.query;
     if (!q) return res.status(400).json({ error: 'Query is required' });
 
-    const queryVariations = new Set();
-    queryVariations.add(q.trim());
+    const queryVariations = expandQuery(q);
+    const limit = Math.min(parseInt(max, 10) || 150, 250);
 
-    const cleanQ = q.replace(/\b(and|the|or)\b/gi, ' ').replace(/\s+/g, ' ').trim();
-    if (cleanQ && cleanQ.toLowerCase() !== q.trim().toLowerCase()) {
-      queryVariations.add(cleanQ);
-    }
-
-    if (cleanQ.toLowerCase().includes('centres')) {
-      queryVariations.add(cleanQ.replace(/centres/gi, 'centers'));
-    } else if (cleanQ.toLowerCase().includes('centers')) {
-      queryVariations.add(cleanQ.replace(/centers/gi, 'centres'));
-    }
-
-    const limit = Math.min(parseInt(max, 10) || 150, 200);
+    // If toDate is today or future or empty, DO NOT pass before: operator so Google delivers live up-to-the-minute news
+    const isPastArchive = toDate && !isTodayOrFuture(toDate);
+    const googleBeforeDate = isPastArchive ? getNextDay(toDate) : '';
 
     const endpoints = [];
-    const googleBeforeDate = toDate ? getNextDay(toDate) : '';
-
     for (const qVar of queryVariations) {
       let fullQuery = qVar;
       if (fromDate) fullQuery += ' after:' + fromDate;
@@ -118,6 +145,13 @@ app.get('/api/search', async (req, res) => {
       }
       if (rawItems.length >= limit) break;
     }
+
+    // Sort by publication date (newest first) before decoding so the freshest news is guaranteed
+    rawItems.sort((a, b) => {
+      const tA = new Date(a.pubDate).getTime() || 0;
+      const tB = new Date(b.pubDate).getTime() || 0;
+      return tB - tA;
+    });
 
     const chunkSize = 10;
     const finalItems = [];
