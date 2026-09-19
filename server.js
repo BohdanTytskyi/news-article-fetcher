@@ -42,16 +42,11 @@ function getNextDay(dateStr) {
   return dateStr;
 }
 
+// Day-by-day query generation preserving all dates
 function generateDateChunks(fromDate, toDate) {
   const now = new Date();
   const todayIso = formatDateToIso(now);
-  const twoDaysAgo = new Date();
-  twoDaysAgo.setDate(twoDaysAgo.getDate() - 2);
-  const twoDaysAgoIso = formatDateToIso(twoDaysAgo);
-
   const chunks = [];
-  // 1. LIVE SLICE: ALWAYS include last 48h without 'before' so today's news is 100% captured
-  chunks.push({ after: twoDaysAgoIso, before: '' });
 
   if (fromDate) {
     const start = new Date(fromDate + 'T00:00:00');
@@ -59,11 +54,13 @@ function generateDateChunks(fromDate, toDate) {
     const end = new Date(effectiveTo + 'T00:00:00');
     const diffDays = Math.max(1, Math.round((end - start) / (1000 * 60 * 60 * 24)));
 
+    // For ranges up to 45 days (e.g. 7 days, 30 days): SEARCH EVERY SINGLE DAY INDIVIDUALLY
     if (diffDays <= 45) {
       let cur = new Date(start);
       while (cur <= end) {
         const curIso = formatDateToIso(cur);
         if (curIso === todayIso) {
+          // Today: after today with NO before so breaking news is never cut off
           chunks.push({ after: curIso, before: '' });
         } else {
           chunks.push({ after: curIso, before: getNextDay(curIso) });
@@ -71,6 +68,7 @@ function generateDateChunks(fromDate, toDate) {
         cur.setDate(cur.getDate() + 1);
       }
     } else {
+      // For longer ranges (> 45 days):
       const recentCutoff = new Date(end);
       recentCutoff.setDate(recentCutoff.getDate() - 14);
 
@@ -94,6 +92,7 @@ function generateDateChunks(fromDate, toDate) {
       }
     }
   } else {
+    // All Time:
     for (let i = 0; i < 14; i++) {
       const d = new Date(); d.setDate(d.getDate() - i);
       const dIso = formatDateToIso(d);
@@ -120,23 +119,18 @@ function generateDateChunks(fromDate, toDate) {
   return chunks;
 }
 
+// STRICT TOPIC EXPANSION:
+// Preserves ALL keywords from user input without dropping any word!
+// Only cleans syntax connectors ('and', 'or') and adds spelling variants ('centres' <-> 'centers').
 function expandQuery(q) {
   const variations = new Set();
   const raw = q.trim();
-  variations.add(raw);
+  if (!raw) return [];
 
-  const clean = raw.replace(/\b(and|the|or|in|of|for)\b/gi, ' ').replace(/\s+/g, ' ').trim();
-  if (clean && clean.toLowerCase() !== raw.toLowerCase()) {
-    variations.add(clean);
-  }
+  const clean = raw.replace(/\b(and|or)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  variations.add(clean || raw);
 
-  // Key sub-phrase splitting (e.g. "Scotland and data centres and moratorium" -> "Scotland data centres" & "data centres moratorium")
-  const parts = raw.split(/\band\b/i).map(s => s.trim()).filter(Boolean);
-  if (parts.length >= 3) {
-    variations.add((parts[0] + ' ' + parts[1]).trim());
-    variations.add((parts[1] + ' ' + parts[2]).trim());
-  }
-
+  // Preserve all terms, only add spelling variants (centres <-> centers)
   const current = Array.from(variations);
   for (const item of current) {
     if (item.toLowerCase().includes('centres')) {
@@ -149,7 +143,7 @@ function expandQuery(q) {
   return Array.from(variations);
 }
 
-// Fallback to Vercel cloud if local residential IP is blocked by Google (503)
+// Fallback to Vercel cloud if local residential IP is rate-limited (503)
 async function fallbackToCloud(q, fromDate, toDate, max) {
   try {
     const params = new URLSearchParams({ q, max: String(max || 1500) });
@@ -227,7 +221,7 @@ async function handleSearch(req, res) {
     }
 
     if (rateLimitedCount > 2 || (successfulTexts.length === 0 && uniqueEndpoints.length > 0)) {
-      console.warn(`[Rate Limit Detected] Google returned 503 to local IP (${rateLimitedCount} blocked). Switching to cloud runner...`);
+      console.warn(`[Rate Limit Detected] Google returned 503 to local IP. Switching to cloud runner...`);
       const cloudResult = await fallbackToCloud(q, fromDate, toDate, max);
       if (cloudResult && cloudResult.items) {
         return res.json(cloudResult);
