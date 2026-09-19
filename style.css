@@ -127,7 +127,7 @@ body {
 /* Content Grid */
 .content-grid {
   display: grid;
-  grid-template-columns: 340px 1fr;
+  grid-template-columns: 360px 1fr;
   gap: 20px;
   align-items: start;
 }
@@ -244,6 +244,11 @@ select {
   border-radius: 6px;
   outline: none;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+select {
+  cursor: pointer;
+  padding-right: 28px;
 }
 
 /* Calendar Icon styling: pure white in dark theme */
