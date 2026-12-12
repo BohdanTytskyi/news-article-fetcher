@@ -39,6 +39,58 @@ APRS and Data Centres
 Scotland and data centres and moratorium</textarea>
           </div>
 
+          <!-- News Sources Selector (Compact Collapsible Disclosure) -->
+          <div class="field">
+            <details class="sources-details" id="sourcesDetails">
+              <summary class="sources-summary">
+                <div class="sources-summary-left">
+                  <span class="sources-summary-title">🎯 News Sources</span>
+                  <span class="sources-summary-badge" id="sourcesSummaryBadge">7 main + 2 low-prio</span>
+                </div>
+                <span class="sources-chevron" aria-hidden="true">▾</span>
+              </summary>
+
+              <div class="sources-panel">
+                <label class="sources-all-toggle">
+                  <input type="checkbox" id="searchAllUkToggle">
+                  <span>Search all UK news (unrestricted)</span>
+                </label>
+
+                <div id="scopedSourcesContainer" class="scoped-sources">
+                  <div class="sources-tier-block">
+                    <div class="sources-tier-header">
+                      <span class="sources-tier-title">Main News Sites</span>
+                      <button type="button" class="btn-link-mini" id="toggleAllMainBtn">All</button>
+                    </div>
+                    <div id="mainSourcesList" class="sources-chip-grid"></div>
+                  </div>
+
+                  <div class="sources-tier-block sources-tier-secondary">
+                    <div class="sources-tier-header">
+                      <span class="sources-tier-title">Other Sites <span class="tier-pill-low">Low Priority</span></span>
+                      <button type="button" class="btn-link-mini" id="toggleAllSecBtn">Toggle</button>
+                    </div>
+                    <p class="sources-tier-hint">Listed after main sources so they stay out of the way.</p>
+                    <div id="secondarySourcesList" class="sources-chip-grid"></div>
+                  </div>
+
+                  <div class="sources-custom-add">
+                    <input type="text" id="customSiteInput" placeholder="Add site (e.g. theguardian.com)" aria-label="Add custom news website">
+                    <select id="customSiteTier" aria-label="Priority for custom site" title="Site priority">
+                      <option value="main">Main</option>
+                      <option value="secondary">Low prio</option>
+                    </select>
+                    <button type="button" id="addCustomSiteBtn" class="btn-add-site">+ Add</button>
+                  </div>
+
+                  <div class="sources-footer-row">
+                    <button type="button" id="resetSourcesBtn" class="btn-link-mini">Reset to default sites</button>
+                  </div>
+                </div>
+              </div>
+            </details>
+          </div>
+
           <!-- Date Range Input -->
           <div class="field">
             <label>Date Range</label>
@@ -64,7 +116,8 @@ Scotland and data centres and moratorium</textarea>
           <div class="field">
             <label for="groupModeSelect">Output Layout</label>
             <select id="groupModeSelect">
-              <option value="grouped" selected>Grouped by Date</option>
+              <option value="grouped" selected>Grouped by Date (Main sites first)</option>
+              <option value="tiered">Main Sites first, Other Sites at bottom</option>
               <option value="individual">Date above each article (Individual)</option>
             </select>
           </div>
@@ -79,15 +132,15 @@ Scotland and data centres and moratorium</textarea>
             </select>
           </div>
 
-                    <!-- Search Mode Toggle -->
+          <!-- Search Mode Toggle -->
           <div class="field">
             <div class="mode-card">
               <div class="mode-info">
                 <div class="mode-title-row">
                   <span class="mode-title" id="modeTitle">🔍 Deep Search</span>
-                  <span class="badge-fast" id="modeBadge">All Dates</span>
+                  <span class="badge-fast" id="modeBadge">Full Archive</span>
                 </div>
-                <span class="mode-desc" id="modeDesc">Day-by-day collection (up to 1500 articles)</span>
+                <span class="mode-desc" id="modeDesc">Thorough archive search across selected sites</span>
               </div>
               <label class="switch" title="Toggle Fast / Deep Search">
                 <input type="checkbox" id="fastModeToggle">
@@ -115,6 +168,10 @@ Scotland and data centres and moratorium</textarea>
           <div class="preview-title">
             <h2>Document Preview</h2>
             <span id="articleCountBadge" class="count-badge">0 articles</span>
+            <button type="button" id="toggleLowPrioViewBtn" class="low-prio-filter-chip hidden" title="Click to show or hide lower-priority sources (Daily Mail, The Times) without re-searching">
+              <span id="lowPrioFilterText">+0 other</span>
+            </button>
+            <span id="urlCleanStatus" class="url-clean-status hidden"></span>
           </div>
 
           <div class="toolbar-actions">
@@ -139,7 +196,7 @@ Scotland and data centres and moratorium</textarea>
         <!-- Progress Spinner -->
         <div id="searchLoader" class="loader-row hidden">
           <span class="spinner"></span>
-          <span id="loaderText">Searching articles across all sources...</span>
+          <span id="loaderText">Searching articles across selected sources...</span>
         </div>
 
         <!-- Document Sheet -->
