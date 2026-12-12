@@ -66,7 +66,7 @@ const DEFAULT_SITE_CATALOG = [
   },
   {
     id: 'bbc.co.uk/news',
-    querySite: 'bbc.co.uk/news',
+    querySites: ['bbc.co.uk/news', 'bbc.com/news'],
     bingSite: 'bbc.co.uk/news',
     matchDomains: ['bbc.co.uk', 'bbc.com'],
     label: 'BBC News',
@@ -670,17 +670,23 @@ async function handleSearch(req, res) {
     const seenUrls = new Set();
 
     for (const site of orderedSites) {
-      for (const sq of structuredQueries) {
-        for (const win of windows) {
-          let fq = sq;
-          if (site) fq += ` site:${site.querySite}`;
-          if (win.after) fq += ` after:${win.after}`;
-          if (win.before) fq += ` before:${win.before}`;
+      const siteQueries = site
+        ? (Array.isArray(site.querySites) ? site.querySites : [site.querySite])
+        : [null];
 
-          const url = `https://news.google.com/rss/search?q=${encodeURIComponent(fq)}&hl=en-GB&gl=GB&ceid=GB:en`;
-          if (!seenUrls.has(url)) {
-            seenUrls.add(url);
-            endpointEntries.push({ url, site });
+      for (const siteQ of siteQueries) {
+        for (const sq of structuredQueries) {
+          for (const win of windows) {
+            let fq = sq;
+            if (siteQ) fq += ` site:${siteQ}`;
+            if (win.after) fq += ` after:${win.after}`;
+            if (win.before) fq += ` before:${win.before}`;
+
+            const url = `https://news.google.com/rss/search?q=${encodeURIComponent(fq)}&hl=en-GB&gl=GB&ceid=GB:en`;
+            if (!seenUrls.has(url)) {
+              seenUrls.add(url);
+              endpointEntries.push({ url, site });
+            }
           }
         }
       }
